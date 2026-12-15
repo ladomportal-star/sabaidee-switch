@@ -11,7 +11,7 @@ const PINS = [
   [22, ""], [23, ""], [2, "on-board LED"],
 ];
 const PREFS_KEY = "sabaideeSwitch.prefs.v2";
-const REMEMBER = ["lnaddr", "ssid", "pin", "onSec", "maxSec", "activeLow"];
+const REMEMBER = ["lnaddr", "ssid", "pin", "onSec", "maxSec", "activeLow", "perUnit"];
 
 let port = null;
 let link = null;
@@ -192,14 +192,9 @@ async function requireSetupMode() {
   }
 }
 
-// ------------------------------------------------------------------ Lightning Address + webhook
+// ------------------------------------------------------------------ Lightning Address + invoice key
 
-let addrInfo = null; // resolved Lightning Address
-const HOOKS_KEY = PREFS_KEY + ".hooks"; // address -> webhook URL (so re-setup reuses it)
-
-function cleanHost(h) {
-  return h.trim().replace(/^(https?|wss?):\/\//i, "").replace(/\/.*$/, "");
-}
+let addrInfo = null; // resolved and verified Lightning Address
 
 // LNURL = bech32("lnurl", url bytes), as wallets expect in a QR code
 const B32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -228,47 +223,33 @@ function bech32(hrp, bytes) {
   return hrp + "1" + [...words, ...cs].map((d) => B32[d]).join("");
 }
 
-function loadHooks() {
-  try { return JSON.parse(localStorage.getItem(HOOKS_KEY) || "{}"); } catch { return {}; }
-}
-function saveHook(addr, url) {
+async function lnbitsGet(base, path, key) {
+  let res;
   try {
-    const h = loadHooks();
-    h[addr] = url;
-    localStorage.setItem(HOOKS_KEY, JSON.stringify(h));
-  } catch {}
-}
-function randomChannel() {
-  const b = crypto.getRandomValues(new Uint8Array(12));
-  return "ss-" + [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-}
-function parseWebhook(url) {
-  try {
-    const u = new URL(url.trim());
-    const m = u.pathname.match(/^(.*)\/api\/v1\/ws\/([A-Za-z0-9_-]{12,})$/);
-    if (!m) return null;
-    return {
-      base: u.origin + m[1],
-      host: u.hostname,
-      port: Number(u.port) || (u.protocol === "https:" ? 443 : 80),
-      ssl: u.protocol === "https:",
-      channel: m[2],
-    };
+    res = await fetch(base + path, { headers: { "X-Api-Key": key } });
   } catch {
-    return null;
+    throw new Error(`Could not reach ${new URL(base).host}.`);
   }
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 404) throw new Error("not-found");
+  if (res.status === 401 || res.status === 403) throw new Error("That key is not valid on " + new URL(base).host + ".");
+  if (!res.ok) throw new Error("LNbits: " + (body.detail || "error " + res.status));
+  return body;
 }
 
 async function checkAddress() {
   addrInfo = null;
   $("linkCard").classList.remove("show");
-  $("hookBox").hidden = true;
+
+  // 1. Lightning Address -> LNbits server + Pay Link id
   const addr = $("lnaddr").value.trim().toLowerCase();
   const m = addr.match(/^([a-z0-9._+-]+)@([a-z0-9.-]+\.[a-z]{2,}(?::\d+)?)$/);
   if (!m) throw new Error("That doesn’t look like a Lightning Address (name@domain).");
+  const key = $("inkey").value.trim();
+  if (!/^[0-9a-f]{32}$/i.test(key)) throw new Error("Paste the wallet’s Invoice/read key (32 characters) too.");
   const [, user, domain] = m;
   const wellKnown = `https://${domain}/.well-known/lnurlp/${user}`;
-  setStatus("addrStatus", "Checking…");
+  setStatus("addrStatus", "Checking address…");
   let res, j;
   try {
     res = await fetch(wellKnown);
@@ -279,32 +260,36 @@ async function checkAddress() {
   if (!res.ok || j.status === "ERROR") throw new Error(j.reason || "This Lightning Address was not found.");
   const cb = new URL(j.callback);
   const cbm = cb.pathname.match(/^(.*)\/lnurlp\/api\/v1\/lnurl\/cb\/([^/]+)/);
-  if (!cbm) {
-    throw new Error("This address isn’t an LNbits Pay Link. Create the Lightning Address in your LNbits Pay Links extension.");
-  }
+  if (!cbm) throw new Error("This address isn’t an LNbits Pay Link. Create it in your LNbits Pay Links extension.");
   const base = cb.origin + cbm[1];
-  let meta = [];
-  try { meta = JSON.parse(j.metadata); } catch {}
-  const text = (meta.find((x) => x[0] === "text/plain") || [])[1] || addr;
+  const linkId = cbm[2];
+
+  // 2. the key: must be an invoice/read key of the wallet that owns this Pay Link
+  setStatus("addrStatus", "Checking key…");
+  const wallet = await lnbitsGet(base, "/api/v1/wallet", key);
+  if (wallet.id) throw new Error("That is an ADMIN key – it can spend your sats. Use the Invoice/read key instead.");
+  let links;
+  try {
+    links = await lnbitsGet(base, "/lnurlp/api/v1/links", key);
+  } catch (e) {
+    if (e.message === "not-found") throw new Error("The Pay Links extension is not enabled for this wallet.");
+    throw e;
+  }
+  const link = links.find((l) => l.id === linkId);
+  if (!link) throw new Error(`This key belongs to wallet “${wallet.name}”, but ${addr} pays into a different wallet. Use the key of the wallet that has this Pay Link.`);
+
   addrInfo = {
-    addr, base, linkId: cbm[2], text,
+    addr, base, linkId, key,
+    walletName: wallet.name,
     min: Math.ceil(j.minSendable / 1000), max: Math.floor(j.maxSendable / 1000),
+    fiat: !!link.currency,
     lnurl: bech32("lnurl", new TextEncoder().encode(wellKnown)).toUpperCase(),
   };
-
-  const saved = loadHooks()[addr];
-  const hook = saved && parseWebhook(saved) ? saved : `${base}/api/v1/ws/${randomChannel()}?data=paid`;
-  $("webhook").value = hook;
-  saveHook(addr, hook);
-
   $("linkQr").src = makeQr("lightning:" + addrInfo.lnurl).createDataURL(5, 0);
   $("linkTitle").textContent = addr;
-  $("linkInfo").textContent = `${amountText()} · LNbits at ${new URL(base).host} · print this QR and stick it on your device`;
+  $("linkInfo").textContent = `${amountText()} · wallet “${wallet.name}” on ${new URL(base).host} · print this QR and stick it on your device`;
   $("linkCard").classList.add("show");
-  $("lnurlpLink").href = base + "/lnurlp/";
-  $("hookLinkName").textContent = `the link with username “${user}”`;
-  $("hookBox").hidden = false;
-  setStatus("addrStatus", saved ? "OK – using your saved webhook" : "OK – now do the one-time step below", "ok");
+  setStatus("addrStatus", "OK – address and key match", "ok");
 }
 
 function amountText() {
@@ -351,40 +336,33 @@ function downloadPrintable() {
   }, "image/png");
 }
 
-async function sendSignal() {
-  const hook = parseWebhook($("webhook").value);
-  if (!hook) throw new Error("No webhook URL yet – check your Lightning Address in step 1.");
-  setStatus("signalStatus", "Sending…");
-  const res = await fetch(`${hook.base}/api/v1/ws/${hook.channel}?data=paid`, { method: "POST" });
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok || j.sent === false) throw new Error("LNbits did not accept the test signal.");
-  setStatus("signalStatus", "Sent – the device should switch on now.", "ok");
-}
-
 // ------------------------------------------------------------------ settings
 
 function buildConfig() {
   const num = (id) => Number($(id).value);
-  if (!addrInfo) throw new Error("Step 1: enter your Lightning Address and press “Check address”.");
-  const hook = parseWebhook($("webhook").value);
-  if (!hook) throw new Error("Step 1: the webhook URL is not valid – press “Check address” again.");
+  if (!addrInfo || addrInfo.key !== $("inkey").value.trim() || addrInfo.addr !== $("lnaddr").value.trim().toLowerCase()) {
+    throw new Error("Step 1: enter your Lightning Address and invoice/read key, then press “Check”.");
+  }
   if (!$("ssid").value) throw new Error("Step 2: enter the Wi-Fi name.");
   const onMs = Math.round(num("onSec") * 1000);
   if (!(onMs > 0)) throw new Error("Step 2: “Switch on for” must be more than 0 seconds.");
-  saveHook(addrInfo.addr, $("webhook").value.trim());
+  const u = new URL(addrInfo.base);
+  // "Pay more = run longer" counts in units of the address' minimum (only for sats-priced links).
+  const price = addrInfo.fiat ? 1 : Math.max(1, addrInfo.min);
   return {
     ssid: $("ssid").value,
     password: $("password").value,
-    host: hook.host,
-    port: hook.port,
-    ssl: hook.ssl,
-    inkey: "",
-    channel: hook.channel,
+    host: u.hostname,
+    port: Number(u.port) || (u.protocol === "https:" ? 443 : 80),
+    ssl: u.protocol === "https:",
+    inkey: addrInfo.key,
+    link: addrInfo.linkId,
+    channel: "",
     pin: num("pin"),
     activeLow: $("activeLow").checked,
-    minSats: 1,
+    minSats: price,
     onMs,
-    perUnit: false,
+    perUnit: $("perUnit").checked && !addrInfo.fiat,
     maxMs: Math.max(onMs, Math.round(num("maxSec") * 1000)),
     memo: "",
     address: addrInfo.addr,
@@ -594,12 +572,11 @@ async function readSettings() {
   $("pin").value = c.pin;
   $("pin").dispatchEvent(new Event("change"));
   $("onSec").value = (c.onMs || 5000) / 1000;
+  $("perUnit").checked = !!c.perUnit;
   if (c.address) $("lnaddr").value = c.address;
-  if (c.channel) {
-    const hook = `${c.ssl === false ? "http" : "https"}://${c.host}${c.port && c.port !== 443 && c.port !== 80 ? ":" + c.port : ""}/api/v1/ws/${c.channel}?data=paid`;
-    if (c.address) saveHook(c.address, hook);
-    $("webhook").value = hook;
-  }
+  if (c.inkey) $("inkey").value = c.inkey;
+  if (c.channel) log("This ESP32 uses the old webhook method, which LNbits v1.7+ blocks. Press “Connect & set up ESP32” to switch it to the key method.", "err");
+  if (c.address && c.inkey) await checkAddress().catch((e) => setStatus("addrStatus", e.message, "bad"));
   setStatus("toolStatus", `Wi-Fi “${c.ssid}”, ${c.address || c.host}, GPIO ${c.pin}`, "ok");
 }
 
@@ -617,7 +594,6 @@ function updateButtons() {
   $("btnAnother").disabled = busy;
   for (const id of ["btnTest", "btnRead", "btnDisconnect"]) $(id).disabled = busy || !link;
   $("btnAddr").disabled = busy;
-  $("btnSignal").disabled = busy;
 }
 
 async function task(fn, statusId) {
@@ -665,20 +641,10 @@ function init() {
   $("pin").addEventListener("change", showPin);
   showPin();
   $("btnAddr").onclick = () => task(checkAddress, "addrStatus");
-  $("lnaddr").onkeydown = (e) => { if (e.key === "Enter") task(checkAddress, "addrStatus"); };
-  $("webhook").onchange = () => {
-    if (!addrInfo) return;
-    if (parseWebhook($("webhook").value)) {
-      saveHook(addrInfo.addr, $("webhook").value.trim());
-      setStatus("addrStatus", "Webhook URL updated", "ok");
-    } else setStatus("addrStatus", "That webhook URL doesn’t look right", "bad");
-  };
-  $("btnCopy").onclick = async () => {
-    try { await navigator.clipboard.writeText($("webhook").value); } catch { $("webhook").select(); document.execCommand("copy"); }
-    $("btnCopy").textContent = "Copied ✓";
-    setTimeout(() => ($("btnCopy").textContent = "Copy"), 1500);
-  };
-  $("btnSignal").onclick = () => task(sendSignal, "signalStatus");
+  for (const id of ["lnaddr", "inkey"]) {
+    $(id).onkeydown = (e) => { if (e.key === "Enter") task(checkAddress, "addrStatus"); };
+    $(id).oninput = () => { if (addrInfo) { addrInfo = null; $("linkCard").classList.remove("show"); setStatus("addrStatus", "Press “Check” again"); } };
+  }
   $("btnPrint").onclick = downloadPrintable;
   $("btnSetup").onclick = () => task(setup, "fwInfo");
   $("btnAnother").onclick = () => task(another, "fwInfo");
@@ -688,7 +654,6 @@ function init() {
 
   updateButtons();
   loadManifest();
-  if ($("lnaddr").value) task(checkAddress, "addrStatus");
   log("Ready.", "me");
 }
 

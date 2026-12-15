@@ -4,18 +4,22 @@ An ESP32 firmware plus a web flasher, inspired by [lnbits/bitcoinSwitch](https:/
 
 When a Lightning payment reaches your LNbits wallet, the ESP32 switches a GPIO on (bubble machine, light, relay, motor…).
 
-## How it works (no keys, no extension)
+## How it works
 
 1. You create a Lightning Address with the LNbits **Pay Links** extension (a Pay Link with a username).
-2. The flasher looks up the address (`/.well-known/lnurlp/<name>`) and finds your LNbits server.
-   It then makes a secret webhook URL:
-   `https://<your-lnbits>/api/v1/ws/<secret channel>?data=paid`
-3. You paste that URL once into the Pay Link’s **Advanced options → Webhook URL**.
-4. On every payment LNbits calls the webhook. This is LNbits’ own core websocket channel, so it sends the word `paid` to everyone listening on `<secret channel>`.
-5. The ESP32 listens on `wss://<your-lnbits>/api/v1/ws/<secret channel>` and switches on.
+2. On the flasher you enter that Lightning Address and the **Invoice/read key** of the same wallet. The page checks that:
+   - the address belongs to that wallet,
+   - the key is not an admin key.
+3. The ESP32 connects to LNbits’ own wallet websocket: `wss://<your-lnbits>/api/v1/ws/<invoice key>`.
+   LNbits sends every payment of the wallet there, including the amount and `extra.link = <pay link id>`.
+4. The ESP32 switches on only for successful incoming payments from that Pay Link.
+   With “Pay more = run longer”, paying 3× the address minimum runs 3× as long, up to the longest-run limit.
 
-No invoice or admin key is stored on the ESP32 or in the browser. Keep the webhook URL private: anyone who knows the channel can send `paid` to it.
-The firmware still supports the older invoice-key mode (`inkey` in the settings) for people who prefer it.
+The invoice/read key can receive and read, never spend. It is stored on the ESP32 only, not in the browser.
+
+**Why not a webhook?** An earlier version made the Pay Link webhook post to LNbits’ own `/api/v1/ws/<channel>`.
+Since **LNbits v1.7.0** (Nov 2026), outgoing webhooks to the same server are blocked ("Requests to this server are not allowed"), so that method no longer works.
+The wallet websocket is internal to LNbits and works on every version.
 
 ## Folder layout
 
@@ -43,23 +47,16 @@ To use your own domain, add it under Settings → Pages (Web Serial needs HTTPS,
 
 Use Chrome or Edge on a computer.
 
-1. **Your Lightning Address**: type it and press **Check address**. The page shows the payment QR, which you can download as a printable PNG.
-   It also shows the webhook URL. Paste that URL once into the Pay Link in LNbits.
-2. **Your device**: Wi-Fi name and password, output pin, and how many seconds to switch on.
-3. **Connect & set up ESP32**: one button does everything:
-   - connects over USB,
-   - installs or updates the firmware,
-   - saves the settings,
-   - waits until the ESP32 is on Wi-Fi and listening.
-
-   **Send a test signal** switches the device without paying. **Set up another ESP32** repeats the setup for the next board.
-
-The browser remembers the address and its webhook URL. Setting up again, or setting up a second board for the same address, reuses the same channel, so you don't have to edit the Pay Link again.
+1. **Your Lightning Address**: enter the address and the wallet’s Invoice/read key, then press **Check**.
+   The page shows the payment QR, which you can download as a printable PNG.
+2. **Your device**: Wi-Fi, output pin and seconds. Advanced has: active-LOW relay, pay more = run longer, longest run, and always reinstall.
+3. **Connect & set up ESP32**: connects, installs or updates the firmware, saves the settings, and waits until the ESP32 is online.
+   If Wi-Fi fails, it shows why, for example “network not found – 5 GHz hotspot?” or “wrong password”.
 
 ## Sharing it with other people
 
-The site is static, with no server, so it is safe to make public. Each person uses their own Lightning Address and Wi-Fi.
-No LNbits keys are needed. The Wi-Fi password goes only to their ESP32 over USB.
+The site is static, with no server, so it is safe to make public. Each person uses their own Lightning Address, invoice/read key and Wi-Fi.
+The Wi-Fi password and key go only to their ESP32 over USB, and the key to their own LNbits server for the check.
 
 ### Settings stored on the ESP32 (`/switch.json`)
 
@@ -67,8 +64,8 @@ No LNbits keys are needed. The Wi-Fi password goes only to their ESP32 over USB.
 |---|---|
 | `ssid`, `password` | Wi-Fi |
 | `host`, `port`, `ssl` | LNbits server |
-| `channel` | secret websocket channel that the Pay Link webhook posts `paid` to (Lightning Address mode) |
-| `inkey`, `link` | older mode: invoice/read key, optionally limited to one Pay Link id |
+| `channel` | old webhook mode (blocked by LNbits v1.7+); empty in the key method |
+| `inkey`, `link` | invoice/read key, and the Pay Link id whose payments trigger |
 | `address` | the Lightning Address, for display only |
 | `pin`, `activeLow` | output GPIO |
 | `onMs`, `perUnit`, `minSats`, `maxMs` | run time, “pay more = run longer” (per `minSats`), upper limit |

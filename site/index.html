@@ -95,10 +95,11 @@
 
   <section class="step">
     <h2><span class="num">1</span> Your Lightning Address</h2>
-    <p class="hint">Use a Lightning Address from an LNbits <b>Pay Link</b> (Pay Links extension → create a link with a username). No keys needed.</p>
+    <p class="hint">Use a Lightning Address from an LNbits <b>Pay Link</b> (Pay Links extension → create a link with a username), plus the <b>Invoice/read key</b> of the same wallet (wallet → <b>Node URL, API keys</b>). That key can receive and read, but never spend.</p>
     <div class="grid">
-      <div class="full"><label for="lnaddr">Lightning Address</label><input id="lnaddr" placeholder="e.g. bubbles@your-lnbits.com" autocomplete="off" spellcheck="false" inputmode="email"></div>
-      <div class="full row"><button type="button" id="btnAddr">Check address</button><span class="status" id="addrStatus"></span></div>
+      <div><label for="lnaddr">Lightning Address</label><input id="lnaddr" placeholder="e.g. bubbles@your-lnbits.com" autocomplete="off" spellcheck="false" inputmode="email"></div>
+      <div><label for="inkey">Invoice/read key</label><input id="inkey" placeholder="32-character key" autocomplete="off" spellcheck="false"></div>
+      <div class="full row"><button type="button" id="btnAddr">Check</button><span class="status" id="addrStatus"></span></div>
     </div>
     <div class="paylink" id="linkCard">
       <img id="linkQr" alt="Lightning Address QR code">
@@ -107,15 +108,6 @@
         <div class="muted" id="linkInfo"></div>
         <div class="row" style="margin-top:10px"><button type="button" class="ghost" id="btnPrint">Download printable QR</button></div>
       </div>
-    </div>
-    <div class="hook" id="hookBox" hidden>
-      <b>One-time step in LNbits</b> – so LNbits tells your ESP32 about each payment:
-      <ol>
-        <li>Open <a id="lnurlpLink" href="#" target="_blank" rel="noopener">Pay Links in LNbits</a> and press the <b>edit</b> (pencil) button on <b id="hookLinkName"></b>.</li>
-        <li>Open <b>Advanced options</b> and paste this into <b>Webhook URL</b>, then press <b>Update</b>:</li>
-      </ol>
-      <div class="row"><input id="webhook" spellcheck="false" style="flex:1;min-width:240px;font-family:ui-monospace,monospace;font-size:13px"><button type="button" class="ghost" id="btnCopy">Copy</button></div>
-      <p class="muted" style="margin:8px 0 0">Keep this URL private – anyone who has it can switch your device. Already set a webhook for this address on another computer? Paste that URL here instead.</p>
     </div>
   </section>
 
@@ -192,6 +184,7 @@
       <summary>Advanced</summary>
       <div class="grid">
         <div><label class="check"><input type="checkbox" id="activeLow"> Relay module is “active LOW”</label></div>
+        <div><label class="check"><input type="checkbox" id="perUnit"> Pay more = run longer</label></div>
         <div><label for="maxSec">Longest run <small>seconds</small></label><input id="maxSec" type="number" min="1" value="60"></div>
         <div><label class="check"><input type="checkbox" id="forceFlash"> Always reinstall firmware</label></div>
       </div>
@@ -214,7 +207,7 @@
     <progress id="flashProgress" max="100" value="0"></progress>
     <div class="done-box" id="doneBox">
       <b>Ready!</b> Pay your Lightning Address – the device switches on. The ESP32 can now be unplugged from the computer and powered by any USB charger.
-      <div class="row" style="margin-top:12px"><button class="ghost" id="btnSignal">Send a test signal (no payment)</button><button id="btnAnother">Set up another ESP32</button><span class="status" id="signalStatus"></span></div>
+      <div class="row" style="margin-top:12px"><button id="btnAnother">Set up another ESP32</button></div>
     </div>
     <details class="adv">
       <summary>Tools and log</summary>
@@ -230,8 +223,7 @@
 
   <details class="help">
     <summary>How does it work?</summary>
-    <p>When someone pays your Lightning Address, the LNbits Pay Link calls its webhook. The webhook URL from step 1 points to your LNbits server’s own websocket channel, <code>/api/v1/ws/&lt;secret channel&gt;</code>, and sends the word <code>paid</code>. Your ESP32 listens on that channel and switches on. No API keys are stored anywhere, and no bitcoinSwitch extension or extra server is needed.</p>
-    <p class="muted">Self-hosted LNbits at home? If the webhook doesn’t arrive, your server may block calls to its own address – ask your LNbits admin to allow it.</p>
+    <p>LNbits announces every payment of a wallet on its own websocket, <code>wss://&lt;server&gt;/api/v1/ws/&lt;invoice key&gt;</code>. The ESP32 listens there with the wallet’s invoice/read key and switches on only for payments made to your Lightning Address (LNbits tags them with the Pay Link’s id). No bitcoinSwitch extension, no webhook and no extra server are needed, and it works on every LNbits version.</p>
   </details>
   <details class="help">
     <summary>Wiring tips</summary>
@@ -239,7 +231,7 @@
   </details>
   <details class="help">
     <summary>Several devices?</summary>
-    <p>Give each device its own Pay Link (its own Lightning Address). To run several devices from <i>one</i> address, set them up on this computer with the same address – they share the same webhook and all switch on together.</p>
+    <p>Give each device its own Lightning Address (its own Pay Link). Several devices can share one wallet – each only reacts to its own address. If two devices use the same address, both switch on when it is paid.</p>
   </details>
   <details class="help">
     <summary>Device LED</summary>
@@ -247,7 +239,7 @@
   </details>
   <details class="help">
     <summary>Privacy</summary>
-    <p>This page runs only in your browser. Your Wi-Fi password goes only to your ESP32 over USB. No LNbits keys are needed. The page remembers your Lightning Address, its webhook URL, your Wi-Fi name and choices in this browser, but never the Wi-Fi password.</p>
+    <p>This page runs only in your browser. Your Wi-Fi password and invoice/read key go only to your ESP32 over USB, and the key to your own LNbits server for the check. The page remembers your Lightning Address, Wi-Fi name and choices in this browser, but never the Wi-Fi password or the key. Never paste an admin key – the page refuses it.</p>
   </details>
 
   <footer>Open source (MIT) · <a href="https://github.com/ladomportal-star/sabaidee-switch">GitHub</a> · flashing by <a href="https://github.com/espressif/esptool-js">esptool-js</a></footer>
