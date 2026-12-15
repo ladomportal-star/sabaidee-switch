@@ -168,7 +168,7 @@
       <div><label for="secpin">Security PIN <small>4–6 digits – opens Settings and the ATM</small></label><input id="secpin" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="e.g. 4821"></div>
       <div class="full"><label for="offlinepos">Offline PoS string <small>optional – from the LNbits <b>LNPoS</b> extension</small></label><textarea id="offlinepos" rows="2" spellcheck="false" placeholder="https://your-lnbits/lnpos/api/v1/lnurl/…,secret,LAK"></textarea></div>
       <div class="full"><label for="offlineatm">ATM string <small>optional – from the LNbits <b>FOSSA</b> extension</small></label><textarea id="offlineatm" rows="2" spellcheck="false" placeholder="https://your-lnbits/fossa/api/v1/lnurl/…,secret,LAK"></textarea></div>
-      <p class="muted full" style="margin:0">Which modes appear on the LNPoS depends on what you fill in: <b>Online PoS</b> = step 1 + Wi-Fi · <b>Offline PoS</b> = LNPoS string (works without Wi-Fi) · <b>ATM</b> = FOSSA string (pays out sats for cash, needs the PIN) · <b>OnChain</b> = xPub under Advanced.</p>
+      <p class="muted full" style="margin:0">Press <b>Check</b> in step 1 and your ATM and Offline PoS devices are filled in from LNbits automatically. No device yet? In LNbits open the <b>FOSSA</b> extension (ATM) or <b>LNPoS</b> extension (Offline PoS), create one, then press Check again.<br>Which modes appear on the LNPoS depends on what you fill in: <b>Online PoS</b> = step 1 + Wi-Fi · <b>Offline PoS</b> = LNPoS string (works without Wi-Fi) · <b>ATM</b> = FOSSA string (pays out sats for cash, needs the PIN) · <b>OnChain</b> = xPub under Advanced.</p>
     </div>
     <div class="wiring not-lnpos">
       <b>How to connect the ESP32</b>

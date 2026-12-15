@@ -610,7 +610,38 @@ async function checkWallet() {
   const wallet = await lnbitsGet(base, "/api/v1/wallet", key);
   if (wallet.id) throw new Error("That is an ADMIN key – it can spend your sats. Use the Invoice/read key instead.");
   walletInfo = { base, key, name: wallet.name };
-  setStatus("addrStatus", `OK – wallet “${wallet.name}” on ${new URL(base).host}`, "ok");
+  const found = await findLnposDevices(base, key);
+  setStatus("addrStatus", `OK – wallet “${wallet.name}” on ${new URL(base).host}. ${found}`, "ok");
+}
+
+// Read the user's ATM (FOSSA) and Offline PoS (LNPoS) devices with the invoice key and fill
+// the strings in, so the ATM / Offline PoS menus appear without copying anything by hand.
+// Creating a device needs the admin key, so that stays in LNbits.
+async function findLnposDevices(base, key) {
+  const kinds = [
+    { id: "offlineatm", label: "ATM", ext: "FOSSA", path: "/fossa/api/v1/fossa", lnurl: "/fossa/api/v1/lnurl/" },
+    { id: "offlinepos", label: "Offline PoS", ext: "LNPoS", path: "/lnpos/api/v1", lnurl: "/lnpos/api/v2/lnurl/" },
+  ];
+  const notes = [];
+  for (const k of kinds) {
+    let list = [];
+    try {
+      list = await lnbitsGet(base, k.path, key);
+    } catch {
+      list = [];
+    }
+    list = Array.isArray(list) ? list.filter((d) => d && d.id && d.key && d.currency) : [];
+    const box = $(k.id);
+    if (!list.length) {
+      if (!box.value.trim()) notes.push(`${k.label}: none – to add it, create a device in the LNbits ${k.ext} extension, then press Check again.`);
+      continue;
+    }
+    const strings = list.map((d) => `${base}${k.lnurl}${d.id},${d.key},${d.currency}`);
+    if (!box.value.trim() || !strings.includes(box.value.trim())) box.value = strings[0];
+    const d = list[strings.indexOf(box.value.trim())] || list[0];
+    notes.push(`${k.label}: “${d.title || d.id}” (${d.currency})${list.length > 1 ? ` – ${list.length} found, using this one` : ""} ✓`);
+  }
+  return notes.join(" ");
 }
 
 const DECIMALS = { LAK: 0, VND: 0, JPY: 0, sat: 0 };

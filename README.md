@@ -127,6 +127,13 @@ The firmware is the official LNbits LNPoS source (pinned commit) with one patch,
 - **Settings → 3 CURRENCY:** pick from up to 4 currencies chosen on the website (`config_currencies`, e.g. `LAK,USD,sat`). The choice is remembered, and decimals follow the currency.
 - **Settings → 4 WIFI:** change the Wi-Fi from a phone.
 - **5 seconds** to press the key on the Settings screen, instead of 2.
+- **Online PoS fixes:**
+  - The exchange rate is kept as a decimal. Before, 1 LAK was rounded to 0 sats, so every kip sale became 0 sats.
+  - LNbits replies are read with HTTP/1.0, so a chunked reply can't break them.
+  - The payment check sends the invoice key.
+  - At start-up the LNPoS waits up to 20 s for Wi-Fi instead of 3 s.
+
+**ATM / Offline PoS strings:** pressing **Check** reads your devices from the LNbits **FOSSA** (ATM) and **LNPoS** (Offline PoS) extensions with the invoice key and fills the strings in. Creating a device needs the admin key, so create it once in LNbits first. The ATM menu only appears on the LNPoS when an ATM string is saved.
 
 Setup:
 1. **Connect & set up LNPoS** installs the firmware (optional). The page then asks you to open Settings on the keypad, enter the PIN, and press **1** within 5 seconds for **USB Config**.

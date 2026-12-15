@@ -8,6 +8,8 @@ Changes (everything else stays official):
   * Decimal places follow the currency (LAK, VND, JPY, KRW, sat = 0, others 2) -
     Offline PoS and ATM use the decimals of their own currency.
   * "sat" works without asking LNbits for a rate.
+  * Online PoS fixes: the rate is a decimal (1 LAK was rounded to 0 sats), robust LNbits
+    replies (HTTP/1.0, no chunked parsing), payment check sends the key, 20 s Wi-Fi start-up.
   * The Settings screen waits 5 s for the key instead of 2 s.
   * Settings → 4 WIFI: the LNPoS opens a hotspot "LNPoS-XXXX"; join it with a phone and
     change the Wi-Fi name/password on a web page - no computer needed. * cancels.
@@ -143,15 +145,134 @@ s = rep(s, '''  if (lnCurrency == "" || lnCurrency == "default")
   }
   fiatDecimalPlaces = currencyDecimals(lnCurrency);''')
 
-# sat needs no conversion
-s = rep(s, '''bool getSats()
-{''', '''bool getSats()
+# Online PoS talks to LNbits through one robust helper (see lnbitsCall below):
+#  * the rate is kept as a decimal (sats per 1 unit) - the official int rounds 1 LAK to 0 sats,
+#    so every kip amount became 0 sats ("ZERO SATS")
+#  * HTTP/1.0 so LNbits/proxies never send chunked replies (the official parser expected them)
+#  * the payment check sends the key and uses the payment hash
+#  * "sat" needs no rate
+a = s.index("bool getSats()\n{")
+b = s.index("String getValue(String data")
+s = s[:a] + r"""bool getSats()
 {
   if (lnCurrency == "sat")
   {
     converted = 1;
     return true;
-  }''')
+  }
+  String body;
+  int st = lnbitsCall("POST", "/api/v1/conversion", "{\"amount\": 1000000, \"from_\": \"" + lnCurrency + "\", \"to\": \"sat\"}", invoice, body);
+  if (st != 200) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return false;
+  double sats = doc["sats"] | 0.0;
+  if (sats <= 0) return false;
+  converted = sats / 1000000.0;
+  Serial.println("[lnbits] 1 " + lnCurrency + " = " + String(converted, 6) + " sats");
+  return true;
+}
+
+bool getInvoice()
+{
+  String body;
+  const String toPost = "{\"out\": false, \"amount\": " + String(noSats.toInt()) + ", \"memo\": \"Online PoS-" + String(random(1, 1000)) + "\"}";
+  int st = lnbitsCall("POST", "/api/v1/payments", toPost, invoice, body);
+  if (st < 0)
+  {
+    error("SERVER DOWN");
+    delay(3000);
+    return false;
+  }
+  if (st == 401 || st == 403)
+  {
+    error("WRONG KEY", "check the invoice key", "");
+    delay(3000);
+    return false;
+  }
+  if (st < 200 || st > 299) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return false;
+  String req = doc["bolt11"] | "";
+  if (req == "") req = doc["payment_request"] | "";
+  String hash = doc["payment_hash"] | "";
+  if (hash == "") hash = doc["checking_id"] | "";
+  if (req == "" || hash == "") return false;
+  req.toUpperCase();  // smaller QR code
+  qrData = req;
+  dataId = hash;
+  Serial.println("[lnbits] invoice " + hash);
+  return true;
+}
+
+bool checkInvoice()
+{
+  String body;
+  int st = lnbitsCall("GET", "/api/v1/payments/" + dataId, "", invoice, body);
+  if (st != 200) return true;  // keep waiting, try again
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return true;
+  if (doc["paid"] | false) unConfirmed = false;
+  return unConfirmed;
+}
+
+// Sabaidee: one HTTPS call to LNbits. Returns the HTTP status (-1 = cannot connect), body in out.
+int lnbitsCall(String method, String path, String payload, String key, String &out)
+{
+  out = "";
+  String host = lnbitsServer;
+  host.trim();
+  if (host.startsWith("https://")) host = host.substring(8);
+  else if (host.startsWith("http://")) host = host.substring(7);
+  String base = "";
+  int slash = host.indexOf('/');
+  if (slash >= 0)
+  {
+    base = host.substring(slash);
+    host = host.substring(0, slash);
+  }
+  while (base.endsWith("/")) base.remove(base.length() - 1);
+  int port = 443;
+  int colon = host.indexOf(':');
+  if (colon >= 0)
+  {
+    port = host.substring(colon + 1).toInt();
+    host = host.substring(0, colon);
+  }
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setTimeout(15);
+  if (!client.connect(host.c_str(), port))
+  {
+    Serial.println("[lnbits] cannot connect to " + host);
+    return -1;
+  }
+  String req = method + " " + base + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: LNPoS\r\nAccept: application/json\r\n";
+  if (key != "") req += "X-Api-Key: " + key + "\r\n";
+  if (method == "POST") req += "Content-Type: application/json\r\nContent-Length: " + String(payload.length()) + "\r\n";
+  req += "Connection: close\r\n\r\n" + payload;
+  client.print(req);
+  String resp;
+  uint32_t start = millis();
+  while ((client.connected() || client.available()) && millis() - start < 15000)
+  {
+    while (client.available()) resp += (char)client.read();
+    delay(2);
+  }
+  client.stop();
+  int status = resp.startsWith("HTTP/") ? resp.substring(resp.indexOf(' ') + 1).toInt() : 0;
+  int h = resp.indexOf("\r\n\r\n");
+  if (h >= 0) out = resp.substring(h + 4);
+  Serial.println("[lnbits] " + method + " " + path + " -> " + String(status));
+  if (status < 200 || status > 299) Serial.println(out.substring(0, 300));
+  return status;
+}
+
+""" + s[b:]
+
+s = rep(s, "int converted = 0;", "double converted = 0;  // sats per 1 unit of the currency (Sabaidee: was int)")
+s = rep(s, "    noSats = String(converted * amountToShowNumber);", "    noSats = String((long)(converted * amountToShowNumber + 0.5));")
+# give the Wi-Fi 20 s at start-up instead of 3 s
+s = rep(s, "while (WiFi.status() != WL_CONNECTED && wifiCounter < 30)", "while (WiFi.status() != WL_CONNECTED && wifiCounter < 200)")
 
 # Offline PoS and ATM: decimals of their own currency
 s = rep(s, '''void lnurlPoSMain()
@@ -329,4 +450,4 @@ c = rep(c, '''      password = getJsonValue(doc, "config_wifi_password");''', ''
 
 ino.write_text(s)
 cfg.write_text(c)
-print("LNPoS patched: currency setting added")
+print("LNPoS patched: currency, Wi-Fi hotspot, Online PoS fixes")
