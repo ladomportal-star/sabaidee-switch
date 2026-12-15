@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sabaidee Switch – ESP32 Lightning flasher</title>
+<meta name="description" content="Flash and set up an ESP32 that switches a device on when a Lightning payment reaches your LNbits wallet. No LNbits extension needed.">
+<style>
+  :root {
+    --bg: #faf8f5; --card: #ffffff; --ink: #1d1b18; --muted: #6b655c; --line: #e7e1d8;
+    --accent: #f2a900; --accent-ink: #3a2a00; --ok: #1f8a4c; --bad: #c0392b; --code: #f3efe8;
+    --radius: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141311; --card: #1d1c19; --ink: #f1ede6; --muted: #a39b8f; --line: #2f2c27; --code: #26241f; --accent-ink: #1d1400; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans Lao", "Phetsarath OT", sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 32px 20px 80px; }
+  header h1 { font-size: 30px; line-height: 1.2; margin: 0 0 6px; letter-spacing: -0.01em; }
+  header h1 span { color: var(--accent); }
+  header p { margin: 0; color: var(--muted); max-width: 62ch; }
+  .notice { margin: 20px 0 0; padding: 12px 14px; border-radius: 10px; background: #fdecea; color: #7a1f16; display: none; }
+  .notice.show { display: block; }
+  .step { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 22px 22px 20px; margin-top: 18px; }
+  .step h2 { margin: 0 0 4px; font-size: 19px; display: flex; gap: 10px; align-items: center; }
+  .num { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--accent-ink);
+    display: inline-grid; place-items: center; font-size: 15px; font-weight: 700; flex: none; }
+  .step > p.hint { margin: 0 0 14px 38px; color: var(--muted); font-size: 14.5px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer;
+    background: var(--accent); color: var(--accent-ink); }
+  button.ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .status { font-size: 14.5px; color: var(--muted); }
+  .status.ok { color: var(--ok); } .status.bad { color: var(--bad); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; }
+  @media (max-width: 640px) { .grid { grid-template-columns: 1fr; } }
+  .full { grid-column: 1 / -1; }
+  label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+  label small { font-weight: 400; color: var(--muted); }
+  input, select { width: 100%; font: inherit; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--ink); }
+  input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+  .check { display: flex; gap: 8px; align-items: center; font-weight: 400; }
+  .check input { width: auto; }
+  fieldset { border: 0; padding: 0; margin: 0; }
+  legend { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 6px 0 10px; }
+  progress { width: 100%; height: 10px; accent-color: var(--accent); margin-top: 12px; display: none; }
+  progress.show { display: block; }
+  .log { margin-top: 18px; background: #12110f; color: #d9d3c8; border-radius: 12px; padding: 12px 14px; height: 240px;
+    overflow: auto; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; }
+  .log .pay { color: #ffd166; } .log .err { color: #ff7b72; } .log .me { color: #7ee787; }
+  details { margin-top: 18px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; }
+  summary { cursor: pointer; font-weight: 600; }
+  code { background: var(--code); padding: 1px 6px; border-radius: 6px; font-size: .92em; }
+  .qr { display: none; margin-top: 14px; gap: 18px; align-items: center; flex-wrap: wrap; }
+  .qr.show { display: flex; }
+  .qr img { width: 220px; height: 220px; image-rendering: pixelated; background: #fff; padding: 10px; border-radius: 10px; }
+  .qr .bolt { max-width: 360px; word-break: break-all; font: 12px ui-monospace, monospace; color: var(--muted); }
+  .muted { color: var(--muted); font-size: 14px; }
+  footer { margin-top: 34px; color: var(--muted); font-size: 13.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Sabaidee <span>Switch</span></h1>
+    <p>Flash an ESP32 so it switches something on – a bubble machine, a light, a relay – when a Lightning payment reaches your LNbits wallet. It listens to your wallet directly, so no bitcoinSwitch extension is needed.</p>
+    <div class="notice" id="browserNotice">This page needs <b>Chrome or Edge on a computer</b> (Web Serial). Safari, Firefox and phones can’t talk to USB devices.</div>
+  </header>
+
+  <section class="step">
+    <h2><span class="num">1</span> Connect your ESP32</h2>
+    <p class="hint">Plug the board in with a data USB cable. If no port shows up, install the CP210x or CH340 USB driver.</p>
+    <div class="row">
+      <button id="btnConnect">Connect</button>
+      <button id="btnDisconnect" class="ghost" disabled>Disconnect</button>
+      <span class="status" id="connStatus">Not connected</span>
+    </div>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">2</span> Install firmware</h2>
+    <p class="hint">Only needed the first time or to update. Your saved settings stay unless you tick “erase”.</p>
+    <div class="row">
+      <button id="btnFlash" disabled>Install <span id="fwVersion"></span></button>
+      <label class="check"><input type="checkbox" id="eraseAll"> Erase everything first</label>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <label class="check"><input type="checkbox" id="batchMode"> Setting up many boards: after installing, also save the settings from step 3 and start the device</label>
+      <span class="status" id="batchCount"></span>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <span class="muted">Custom build? <input type="file" id="customBin" accept=".bin" style="width:auto;border:0;padding:0;background:none"> <small>(merged image, flashed at 0x0)</small></span>
+    </div>
+    <progress id="flashProgress" max="100" value="0"></progress>
+    <div class="status" id="flashStatus" style="margin-top:8px"></div>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">3</span> Settings</h2>
+    <p class="hint">Saved on the ESP32 itself. The invoice key can only receive and read – it can’t spend your sats.</p>
+    <form id="cfgForm" autocomplete="off">
+      <fieldset class="grid">
+        <legend class="full">Wi-Fi (2.4 GHz)</legend>
+        <div><label for="ssid">Wi-Fi name</label><input id="ssid" required></div>
+        <div><label for="password">Wi-Fi password</label><input id="password" type="password"></div>
+
+        <legend class="full">LNbits wallet</legend>
+        <div><label for="host">LNbits server <small>e.g. demo.lnbits.com</small></label><input id="host" placeholder="your-lnbits.com" required></div>
+        <div><label for="inkey">Invoice/read key <small>(not the admin key)</small></label><input id="inkey" required spellcheck="false"></div>
+        <div class="full row"><button type="button" class="ghost" id="btnCheckKey">Check server and key</button><span class="status" id="keyStatus"></span></div>
+        <details class="full" style="margin:0;padding:10px 14px">
+          <summary style="font-weight:500">Advanced connection</summary>
+          <div class="grid" style="margin-top:10px">
+            <div><label for="port">Port</label><input id="port" type="number" value="443" min="1" max="65535"></div>
+            <div><label class="check" style="margin-top:28px"><input type="checkbox" id="ssl" checked> Use TLS (wss://)</label></div>
+          </div>
+        </details>
+
+        <legend class="full">What to switch</legend>
+        <div><label for="pin">Output pin (GPIO)</label>
+          <select id="pin"></select></div>
+        <div><label class="check" style="margin-top:28px"><input type="checkbox" id="activeLow"> Relay module is “active LOW”</label></div>
+        <div><label for="minSats">Price in sats <small>smaller payments are ignored</small></label><input id="minSats" type="number" min="1" value="21"></div>
+        <div><label for="onSec">Switch on for <small>seconds</small></label><input id="onSec" type="number" min="0.1" step="0.1" value="5"></div>
+        <div><label for="mode">If someone pays more</label>
+          <select id="mode">
+            <option value="fixed">Run the same time</option>
+            <option value="per">Run longer (time × number of prices paid)</option>
+          </select></div>
+        <div><label for="maxSec">Longest run <small>seconds</small></label><input id="maxSec" type="number" min="1" step="1" value="60"></div>
+        <div class="full"><label for="memo">Only react when the memo contains <small>(optional – useful if the wallet also gets other payments)</small></label><input id="memo" placeholder="e.g. bubbles"></div>
+      </fieldset>
+      <div class="row" style="margin-top:18px">
+        <button type="submit" id="btnSave" disabled>Save to device</button>
+        <button type="button" class="ghost" id="btnRead" disabled>Read from device</button>
+        <button type="button" class="ghost" id="btnTest" disabled>Test output</button>
+        <span class="status" id="cfgStatus"></span>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <button type="button" class="ghost" id="btnExport">Export settings file</button>
+        <button type="button" class="ghost" id="btnImport">Import settings file</button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden>
+        <span class="muted">The file contains your Wi-Fi password and invoice key – keep it private.</span>
+      </div>
+    </form>
+  </section>
+
+  <section class="step">
+    <h2><span class="num">4</span> Start and test a payment</h2>
+    <p class="hint">Restarts the ESP32 in normal mode. Watch the log for “connected – waiting for payments”, then pay a test invoice.</p>
+    <div class="row">
+      <button id="btnRun" disabled>Start device</button>
+      <button id="btnInvoice" class="ghost">Create test invoice</button>
+      <span class="status" id="runStatus"></span>
+    </div>
+    <div class="qr" id="qrBox">
+      <img id="qrImg" alt="Lightning invoice QR code">
+      <div><div id="qrState" style="font-weight:600;margin-bottom:6px">Scan with a Lightning wallet</div><div class="bolt" id="qrText"></div></div>
+    </div>
+  </section>
+
+  <div class="log" id="log" aria-live="polite"></div>
+
+  <details>
+    <summary>Where do I find the invoice key?</summary>
+    <p>Open your wallet in LNbits → <b>Node URL, API keys and API docs</b> (or the key icon) → copy the <b>Invoice/read key</b>. Tip: make a separate wallet just for this device, so only its payments switch the output.</p>
+    <p>To give people a fixed QR to pay, use a Lightning Address or an LNURL-pay link that pays into this wallet. Every successful incoming payment to the wallet reaches the ESP32 through <code>wss://&lt;server&gt;/api/v1/ws/&lt;invoice key&gt;</code>.</p>
+  </details>
+  <details>
+    <summary>Several devices on one LNbits wallet?</summary>
+    <p>Every device listening to a wallet sees every payment to that wallet. To keep them separate, either give each device its own wallet (simplest), or give each device its own Pay Link with a different description – e.g. <code>Bubbles 1</code>, <code>Bubbles 2</code> – and put that exact text in the device’s memo filter.</p>
+  </details>
+  <details>
+    <summary>Is this safe to use?</summary>
+    <p>This page runs completely in your browser. Your Wi-Fi password and invoice key go only to your ESP32 over USB, and the key is only sent to <i>your own</i> LNbits server when you press “Check” or “Create test invoice”. Never use an admin key: the invoice/read key can receive payments but cannot spend.</p>
+  </details>
+  <details>
+    <summary>Wiring a bubble toy or motor</summary>
+    <p>A GPIO pin gives only 3.3 V and a few milliamps, so never power a motor from it directly. Put a relay module or a logic-level MOSFET (e.g. IRLZ44N, AO3400) between the pin and the toy’s battery wire, and add a flyback diode (1N4007/1N5819) across the motor. Connect the ESP32 GND to the toy’s battery minus.</p>
+    <p>Pins 13, 25, 26, 27, 32 and 33 are good choices. Avoid 0, 2, 12 and 15 if your board won’t boot with something connected to them.</p>
+  </details>
+  <details>
+    <summary>Device LED</summary>
+    <p>Fast blinking: settings mode. Slow blinking: not connected to LNbits yet. Solid: listening for payments.</p>
+  </details>
+
+  <footer>Firmware and site are open source. Flashing uses <a href="https://github.com/espressif/esptool-js">esptool-js</a>.</footer>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

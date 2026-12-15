@@ -1,0 +1,89 @@
+name: Build firmware and publish flasher
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # attach .bin to releases on tags
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('firmware/platformio.ini') }}
+
+      - name: Install PlatformIO and esptool
+        run: pip install platformio "esptool>=4.7,<5"
+
+      - name: Work out version
+        id: ver
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then V="${GITHUB_REF_NAME}"; else V="v1.0.0-${GITHUB_SHA::7}"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Build firmware
+        env:
+          PLATFORMIO_BUILD_FLAGS: -DFW_VERSION=\"${{ steps.ver.outputs.version }}\"
+        run: pio run -d firmware -e esp32
+
+      - name: Merge into one image and write manifest
+        run: |
+          B=firmware/.pio/build/esp32
+          BOOT_APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
+          mkdir -p site/firmware/esp32
+          esptool.py --chip esp32 merge_bin -o site/firmware/esp32/sabaidee-switch-esp32.bin \
+            --flash_mode keep --flash_freq keep --flash_size keep \
+            0x1000 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $B/firmware.bin
+          cat > site/firmware/manifest.json <<JSON
+          {
+            "name": "Sabaidee Switch",
+            "version": "${{ steps.ver.outputs.version }}",
+            "builds": [
+              { "chip": "ESP32", "file": "esp32/sabaidee-switch-esp32.bin", "offset": 0 }
+            ]
+          }
+          JSON
+          ls -la site/firmware/esp32
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sabaidee-switch-${{ steps.ver.outputs.version }}
+          path: site/firmware
+
+      - name: Attach to release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: site/firmware/esp32/sabaidee-switch-esp32.bin
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

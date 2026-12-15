@@ -1,0 +1,4 @@
+firmware/.pio/
+site/firmware/
+.DS_Store
+node_modules/

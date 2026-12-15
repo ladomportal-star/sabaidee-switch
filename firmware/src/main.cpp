@@ -1,0 +1,429 @@
+/*
+ * Sabaidee Switch
+ * ----------------
+ * Turns a GPIO on when a Lightning payment arrives in an LNbits wallet.
+ * No LNbits extension needed: the ESP32 listens to the LNbits *core*
+ * wallet websocket   wss://<host>/api/v1/ws/<invoice_key>
+ * which LNbits pushes to on every payment of that wallet.
+ *
+ * Configuration is stored in LittleFS (/switch.json) and written over USB
+ * serial by the web flasher (site/). Serial protocol (115200 baud, one
+ * command per line):
+ *
+ *   /ping                      -> /pong
+ *   /info                      -> /info {"name":..,"version":..}
+ *   /config-read               -> /config {...}   (or /config {})
+ *   /config-clear              -> /ok clear       (starts a new upload)
+ *   /config-append <chunk>     -> /ok append      (JSON text, sent in chunks)
+ *   /config-save               -> /ok saved | /error <reason>
+ *   /test <pin> <ms> <lowOn>   -> /ok test        (pulse a pin to check wiring)
+ *   /reboot                    -> restarts into normal mode
+ *
+ * Config mode is entered when any byte arrives on serial during the first
+ * BOOT_WINDOW_MS after reset, or when no valid config exists.
+ */
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <LittleFS.h>
+#include <ArduinoJson.h>
+#include <WebSocketsClient.h>
+
+#define FW_NAME "Sabaidee Switch"
+#ifndef FW_VERSION
+#define FW_VERSION "v1.0.0"
+#endif
+
+#define CONFIG_FILE "/switch.json"
+#define CONFIG_TMP "/switch.tmp"
+#define BOOT_WINDOW_MS 3000
+#define STATUS_LED 2
+
+struct Config {
+  String ssid;
+  String password;
+  String host;          // e.g. demo.lnbits.com (no https://)
+  uint16_t port = 443;
+  bool ssl = true;
+  String inkey;         // invoice/read key of the wallet
+  int pin = 13;         // output GPIO
+  bool activeLow = false;  // true for most relay modules
+  uint32_t minSats = 21;   // smallest payment that triggers
+  uint32_t onMs = 5000;    // how long to switch on
+  bool perUnit = false;    // true: onMs for every minSats paid
+  uint32_t maxMs = 60000;  // upper limit for one trigger
+  String memo;             // optional: only react if memo contains this
+};
+
+Config cfg;
+WebSocketsClient webSocket;
+
+bool outputOn = false;
+uint32_t outputOffAt = 0;
+bool wsConnected = false;
+
+String recentHashes[8];
+uint8_t recentIdx = 0;
+
+// ---------------------------------------------------------------- helpers
+
+bool isUsableOutputPin(int pin) {
+  // ESP32 classic: 6-11 are the flash chip, 34-39 are input only.
+  if (pin < 0 || pin > 33) return false;
+  if (pin >= 6 && pin <= 11) return false;
+  if (pin == 1 || pin == 3) return false;  // USB serial TX/RX
+  if (pin == 20 || pin == 24 || pin == 28 || pin == 29 || pin == 30 || pin == 31) return false;
+  return true;
+}
+
+void writePin(int pin, bool on, bool activeLow) {
+  pinMode(pin, OUTPUT);
+  digitalWrite(pin, (on != activeLow) ? HIGH : LOW);
+}
+
+void setOutput(bool on) {
+  outputOn = on;
+  writePin(cfg.pin, on, cfg.activeLow);
+  Serial.println(on ? "[out] ON" : "[out] OFF");
+}
+
+String lower(String s) {
+  s.toLowerCase();
+  return s;
+}
+
+// ---------------------------------------------------------------- config
+
+bool parseConfig(const String &text, Config &out, String &err) {
+  JsonDocument doc;
+  DeserializationError e = deserializeJson(doc, text);
+  if (e) {
+    err = String("bad json: ") + e.c_str();
+    return false;
+  }
+  Config c;
+  c.ssid = doc["ssid"] | "";
+  c.password = doc["password"] | "";
+  c.host = doc["host"] | "";
+  c.port = doc["port"] | 443;
+  c.ssl = doc["ssl"] | true;
+  c.inkey = doc["inkey"] | "";
+  c.pin = doc["pin"] | 13;
+  c.activeLow = doc["activeLow"] | false;
+  c.minSats = doc["minSats"] | 21;
+  c.onMs = doc["onMs"] | 5000;
+  c.perUnit = doc["perUnit"] | false;
+  c.maxMs = doc["maxMs"] | 60000;
+  c.memo = doc["memo"] | "";
+
+  c.host.trim();
+  c.host.replace("https://", "");
+  c.host.replace("http://", "");
+  c.host.replace("wss://", "");
+  c.host.replace("ws://", "");
+  int slash = c.host.indexOf('/');
+  if (slash >= 0) c.host = c.host.substring(0, slash);
+  c.inkey.trim();
+
+  if (c.ssid.length() == 0) { err = "wifi name is empty"; return false; }
+  if (c.host.length() == 0) { err = "lnbits host is empty"; return false; }
+  if (c.inkey.length() < 16) { err = "invoice key looks wrong"; return false; }
+  if (!isUsableOutputPin(c.pin)) { err = "pin cannot be used as output"; return false; }
+  if (c.minSats == 0) c.minSats = 1;
+  if (c.onMs == 0) { err = "on time must be more than 0"; return false; }
+  if (c.maxMs < c.onMs) c.maxMs = c.onMs;
+  out = c;
+  return true;
+}
+
+String readFile(const char *path) {
+  File f = LittleFS.open(path, "r");
+  if (!f) return "";
+  String s = f.readString();
+  f.close();
+  return s;
+}
+
+bool loadConfig() {
+  String text = readFile(CONFIG_FILE);
+  if (text.length() == 0) {
+    Serial.println("[cfg] no config saved yet");
+    return false;
+  }
+  String err;
+  if (!parseConfig(text, cfg, err)) {
+    Serial.println("[cfg] config invalid: " + err);
+    return false;
+  }
+  Serial.println("[cfg] loaded. host=" + cfg.host + " pin=" + String(cfg.pin) +
+                 " minSats=" + String(cfg.minSats) + " onMs=" + String(cfg.onMs));
+  return true;
+}
+
+// ---------------------------------------------------------------- config mode
+
+void handleCommand(String line) {
+  String raw = line;  // keep spaces inside config chunks
+  line.trim();
+  if (line.length() == 0) return;
+
+  if (line == "/ping") {
+    Serial.println("/pong");
+  } else if (line == "/info") {
+    JsonDocument d;
+    d["name"] = FW_NAME;
+    d["version"] = FW_VERSION;
+    d["chip"] = ESP.getChipModel();
+    Serial.print("/info ");
+    serializeJson(d, Serial);
+    Serial.println();
+  } else if (line == "/config-read") {
+    String text = readFile(CONFIG_FILE);
+    text.replace("\n", "");
+    Serial.println("/config " + (text.length() ? text : String("{}")));
+  } else if (line == "/config-clear") {
+    LittleFS.remove(CONFIG_TMP);
+    File f = LittleFS.open(CONFIG_TMP, "w");
+    if (f) f.close();
+    Serial.println("/ok clear");
+  } else if (line.startsWith("/config-append ")) {
+    File f = LittleFS.open(CONFIG_TMP, "a");
+    if (!f) {
+      Serial.println("/error cannot open file");
+      return;
+    }
+    f.print(raw.substring(raw.indexOf("/config-append ") + 15));
+    f.close();
+    Serial.println("/ok append");
+  } else if (line == "/config-save") {
+    String text = readFile(CONFIG_TMP);
+    Config test;
+    String err;
+    if (!parseConfig(text, test, err)) {
+      Serial.println("/error " + err);
+      return;
+    }
+    LittleFS.remove(CONFIG_FILE);
+    if (!LittleFS.rename(CONFIG_TMP, CONFIG_FILE)) {
+      Serial.println("/error cannot save file");
+      return;
+    }
+    cfg = test;
+    Serial.println("/ok saved");
+  } else if (line.startsWith("/test ")) {
+    // /test <pin> <ms> <activeLow 0|1>
+    int a = line.indexOf(' ');
+    int b = line.indexOf(' ', a + 1);
+    int c = line.indexOf(' ', b + 1);
+    if (b < 0 || c < 0) {
+      Serial.println("/error usage: /test <pin> <ms> <activeLow>");
+      return;
+    }
+    int pin = line.substring(a + 1, b).toInt();
+    uint32_t ms = line.substring(b + 1, c).toInt();
+    bool low = line.substring(c + 1).toInt() == 1;
+    if (!isUsableOutputPin(pin)) {
+      Serial.println("/error pin cannot be used as output");
+      return;
+    }
+    if (ms > 30000) ms = 30000;
+    writePin(pin, true, low);
+    delay(ms);
+    writePin(pin, false, low);
+    Serial.println("/ok test");
+  } else if (line == "/reboot" || line == "/config-done") {
+    Serial.println("/ok reboot");
+    Serial.flush();
+    delay(300);
+    ESP.restart();
+  } else {
+    Serial.println("/error unknown command");
+  }
+}
+
+void configModeForever() {
+  Serial.println();
+  Serial.println("[cfg] CONFIG MODE - waiting for commands from the web flasher");
+  pinMode(STATUS_LED, OUTPUT);
+  String buf;
+  uint32_t lastBlink = 0;
+  bool led = false;
+  while (true) {
+    while (Serial.available()) {
+      char ch = (char)Serial.read();
+      if (ch == '\n') {
+        handleCommand(buf);
+        buf = "";
+      } else if (ch != '\r') {
+        buf += ch;
+        if (buf.length() > 600) buf = "";  // runaway line, drop it
+      }
+    }
+    if (millis() - lastBlink > 150) {  // fast blink = config mode
+      lastBlink = millis();
+      led = !led;
+      digitalWrite(STATUS_LED, led);
+    }
+    delay(2);
+  }
+}
+
+bool serialActivityDuringBoot() {
+  uint32_t start = millis();
+  while (millis() - start < BOOT_WINDOW_MS) {
+    if (Serial.available()) return true;
+    delay(10);
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- payments
+
+bool seenBefore(const String &hash) {
+  if (hash.length() == 0) return false;
+  for (auto &h : recentHashes)
+    if (h == hash) return true;
+  recentHashes[recentIdx] = hash;
+  recentIdx = (recentIdx + 1) % 8;
+  return false;
+}
+
+void handlePayment(uint8_t *payload, size_t length) {
+  JsonDocument doc;
+  if (deserializeJson(doc, payload, length)) {
+    Serial.println("[ws] message is not json, ignored");
+    return;
+  }
+  JsonVariant p = doc["payment"];
+  if (p.isNull()) return;
+
+  long long amountMsat = p["amount"] | 0LL;
+  if (amountMsat <= 0) return;  // outgoing payment
+
+  const char *status = p["status"] | "";
+  if (strlen(status) && strcmp(status, "success") != 0) return;
+  if (p["pending"].is<bool>() && p["pending"].as<bool>()) return;
+
+  String hash = p["payment_hash"] | "";
+  if (hash.length() == 0) hash = p["checking_id"] | "";
+  if (seenBefore(hash)) return;
+
+  uint32_t sats = amountMsat / 1000;
+  String memo = p["memo"] | "";
+  Serial.println("[pay] received " + String(sats) + " sats, memo: " + memo);
+
+  if (cfg.memo.length() && lower(memo).indexOf(lower(cfg.memo)) < 0) {
+    Serial.println("[pay] memo does not match filter, ignored");
+    return;
+  }
+  if (sats < cfg.minSats) {
+    Serial.println("[pay] below minimum of " + String(cfg.minSats) + " sats, ignored");
+    return;
+  }
+
+  uint32_t ms = cfg.perUnit ? cfg.onMs * (sats / cfg.minSats) : cfg.onMs;
+  if (ms > cfg.maxMs) ms = cfg.maxMs;
+
+  uint32_t now = millis();
+  uint32_t from = outputOn ? outputOffAt : now;  // extend if already running
+  uint32_t until = from + ms;
+  if (until - now > cfg.maxMs) until = now + cfg.maxMs;
+  outputOffAt = until;
+  if (!outputOn) setOutput(true);
+  Serial.println("[out] running for " + String(until - now) + " ms");
+}
+
+void onWsEvent(WStype_t type, uint8_t *payload, size_t length) {
+  switch (type) {
+    case WStype_CONNECTED:
+      wsConnected = true;
+      Serial.println("[ws] connected - waiting for payments");
+      break;
+    case WStype_DISCONNECTED:
+      if (wsConnected) Serial.println("[ws] disconnected, retrying");
+      wsConnected = false;
+      break;
+    case WStype_ERROR:
+      Serial.println("[ws] error");
+      break;
+    case WStype_TEXT:
+      handlePayment(payload, length);
+      break;
+    default:
+      break;
+  }
+}
+
+// ---------------------------------------------------------------- main
+
+void setup() {
+  Serial.begin(115200);
+  delay(50);
+  Serial.println();
+  Serial.println(String(FW_NAME) + " " + FW_VERSION);
+
+  if (!LittleFS.begin(true)) Serial.println("[fs] mount failed");
+
+  Serial.println("[boot] send any key within 3 s for config mode");
+  bool wantConfig = serialActivityDuringBoot();
+  bool haveConfig = loadConfig();
+  if (wantConfig || !haveConfig) configModeForever();
+
+  setOutput(false);
+  if (cfg.pin != STATUS_LED) pinMode(STATUS_LED, OUTPUT);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(cfg.ssid.c_str(), cfg.password.c_str());
+  Serial.print("[wifi] connecting to " + cfg.ssid);
+  uint32_t start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println();
+  if (WiFi.status() == WL_CONNECTED)
+    Serial.println("[wifi] connected, ip " + WiFi.localIP().toString());
+  else
+    Serial.println("[wifi] not connected yet, will keep trying");
+
+  String path = "/api/v1/ws/" + cfg.inkey;
+  Serial.println("[ws] " + String(cfg.ssl ? "wss://" : "ws://") + cfg.host + ":" +
+                 String(cfg.port) + "/api/v1/ws/<invoice key>");
+  if (cfg.ssl)
+    webSocket.beginSSL(cfg.host.c_str(), cfg.port, path.c_str());
+  else
+    webSocket.begin(cfg.host.c_str(), cfg.port, path.c_str());
+  webSocket.onEvent(onWsEvent);
+  webSocket.setReconnectInterval(3000);
+  webSocket.enableHeartbeat(15000, 5000, 2);
+}
+
+void loop() {
+  webSocket.loop();
+
+  if (outputOn && (int32_t)(millis() - outputOffAt) >= 0) setOutput(false);
+
+  // status LED: solid = listening, slow blink = not connected
+  if (cfg.pin != STATUS_LED) {
+    bool led = wsConnected ? true : ((millis() / 700) % 2 == 0);
+    digitalWrite(STATUS_LED, led);
+  }
+
+  // a "/reboot" or "/ping" from the web page also works in normal mode
+  static String buf;
+  while (Serial.available()) {
+    char ch = (char)Serial.read();
+    if (ch == '\n') {
+      buf.trim();
+      if (buf == "/reboot" || buf == "/config-done") {
+        ESP.restart();
+      } else if (buf == "/ping") {
+        Serial.println("/pong-run");
+      }
+      buf = "";
+    } else if (ch != '\r' && buf.length() < 100) {
+      buf += ch;
+    }
+  }
+}
