@@ -59,6 +59,12 @@
   .wiring { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); }
   .wire-svg { width: 100%; height: auto; display: block; margin-top: 12px; border-radius: 12px; border: 1px solid var(--line); }
   .wiring p { margin: 8px 0 0; }
+  .noport { margin: -4px 0 16px 38px; font-size: 14.5px; }
+  .noport summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+  .noport ol { margin: 8px 0 0; padding-left: 20px; }
+  .noport li { margin-bottom: 6px; }
+  .noport ul { margin: 6px 0 0; padding-left: 18px; }
+  @media (max-width: 640px) { .noport { margin-left: 0; } }
   .hook ol { margin: 8px 0 10px; padding-left: 20px; }
   .paylink img { width: 168px; height: 168px; image-rendering: pixelated; background: #fff; padding: 8px; border-radius: 8px; }
   .paylink .t { font-weight: 700; font-size: 17px; }
@@ -194,6 +200,22 @@
   <section class="step">
     <h2><span class="num">3</span> Set up the ESP32</h2>
     <p class="hint">Plug the ESP32 into this computer and press the button. Pick the USB port when asked (often “CP210x” or “USB-SERIAL CH340”).</p>
+    <details class="noport">
+      <summary>No port showing in the list?</summary>
+      <ol>
+        <li><b>Try another USB cable.</b> Many cables only charge and can’t carry data – this is the most common cause.</li>
+        <li><b>Install the driver for your board’s USB chip.</b> Look at the small chip next to the USB socket:
+          <ul>
+            <li><b>CP2102 / CP210x</b> (Silicon Labs): <a href="https://www.silabs.com/developers/usb-to-uart-bridge-vcp-drivers?tab=downloads" target="_blank" rel="noopener">CP210x driver – Windows, Mac</a>. On Windows: unzip, right-click <code>silabser.inf</code> → <b>Install</b>.</li>
+            <li><b>CH340 / CH341</b> (WCH): <a href="https://www.wch-ic.com/downloads/CH341SER_EXE.html" target="_blank" rel="noopener">driver for Windows</a> · <a href="https://www.wch-ic.com/downloads/CH34XSER_MAC_ZIP.html" target="_blank" rel="noopener">for Mac</a>.</li>
+            <li><b>CH9102 / CH343</b> (WCH): <a href="https://www.wch-ic.com/downloads/CH343SER_ZIP.html" target="_blank" rel="noopener">driver for Windows</a> · <a href="https://www.wch-ic.com/downloads/CH34XSER_MAC_ZIP.html" target="_blank" rel="noopener">for Mac</a>.</li>
+            <li><b>Linux:</b> the drivers are built in – nothing to install.</li>
+          </ul>
+        </li>
+        <li><b>Unplug the ESP32 and plug it back in</b>, reload this page and press the button again. On Mac, restart the computer after installing a driver.</li>
+        <li><b>Close other programs</b> that may be using the port (Arduino IDE, serial monitors, another browser tab with this page).</li>
+      </ol>
+    </details>
     <div class="row">
       <button class="big" id="btnSetup">Connect &amp; set up ESP32</button>
       <span class="status" id="fwInfo"></span>
