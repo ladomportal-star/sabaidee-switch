@@ -65,6 +65,12 @@
   .noport li { margin-bottom: 6px; }
   .noport ul { margin: 6px 0 0; padding-left: 18px; }
   @media (max-width: 640px) { .noport { margin-left: 0; } }
+  body.mode-soundbox .only-switch, body:not(.mode-soundbox) .only-sound { display: none !important; }
+  .modes { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  .modes .mode { background: var(--card); color: var(--ink); border: 1px solid var(--line); font-size: 16px; padding: 10px 16px; }
+  .modes .mode small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; }
+  .modes .mode.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: rgba(242,169,0,.10); }
+  input[type=range] { padding: 0; accent-color: var(--accent); }
   .hook ol { margin: 8px 0 10px; padding-left: 20px; }
   .paylink img { width: 168px; height: 168px; image-rendering: pixelated; background: #fff; padding: 8px; border-radius: 8px; }
   .paylink .t { font-weight: 700; font-size: 17px; }
@@ -93,9 +99,14 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>Sabaidee <span>Switch</span></h1>
-    <p>Turn anything on with Bitcoin Lightning. Someone pays your Lightning Address, and your ESP32 switches on a light, a motor, a bubble machine, a relay… Everything happens here in the browser – nothing to download.</p>
-    <div class="need"><span>ESP32 board + USB cable</span><span>Lightning Address from LNbits Pay Links</span><span>Chrome or Edge on a computer</span></div>
+    <h1>Sabaidee <span id="modeTitle">Switch</span></h1>
+    <p class="only-switch">Turn anything on with Bitcoin Lightning. Someone pays your Lightning Address, and your ESP32 switches on a light, a motor, a bubble machine, a relay… Everything happens here in the browser – nothing to download.</p>
+    <p class="only-sound">A Lightning payment soundbox. Someone pays your Lightning Address, and your ESP32 says the amount out loud in Lao: “ໄດ້ຮັບ ສອງພັນຫ້າຮ້ອຍ ແຊັດ”. Everything happens here in the browser – nothing to download.</p>
+    <div class="modes" role="tablist">
+      <button type="button" class="mode on" data-mode="switch" role="tab">⚡ Switch <small>turn something on</small></button>
+      <button type="button" class="mode" data-mode="soundbox" role="tab">🔊 Soundbox <small>say the amount</small></button>
+    </div>
+    <div class="need"><span>ESP32 board + USB cable</span><span class="only-switch">Relay module</span><span class="only-sound">MAX98357A + speaker</span><span>Lightning Address from LNbits Pay Links</span><span>Chrome or Edge on a computer</span></div>
     <div class="notice" id="browserNotice">This page needs <b>Chrome or Edge on a computer</b> to talk to the ESP32 over USB. Safari, Firefox, Brave (by default) and phones can’t.</div>
   </header>
 
@@ -123,12 +134,70 @@
     <div class="grid">
       <div><label for="ssid">Wi-Fi name</label><input id="ssid" autocomplete="off"></div>
       <div><label for="password">Wi-Fi password</label><input id="password" type="password" autocomplete="off"></div>
-      <div><label for="pin">Output pin <small>(GPIO wired to the relay’s IN)</small></label><select id="pin"></select></div>
-      <div><label for="onSec">Switch on for <small>seconds</small></label><input id="onSec" type="number" min="0.1" step="0.1" value="5"></div>
+      <div class="only-switch"><label for="pin">Output pin <small>(GPIO wired to the relay’s IN)</small></label><select id="pin"></select></div>
+      <div class="only-switch"><label for="onSec">Switch on for <small>seconds</small></label><input id="onSec" type="number" min="0.1" step="0.1" value="5"></div>
+      <div class="only-sound"><label for="volume">Volume <small id="volumeVal">80%</small></label><input id="volume" type="range" min="10" max="100" step="5" value="80"></div>
     </div>
     <div class="wiring">
       <b>How to connect the ESP32</b>
-      <div class="wpane" data-w="relay">
+      <div class="wpane only-sound">
+<svg class="wire-svg" viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring: ESP32 to a MAX98357A amplifier and speaker">
+  <style>
+    .wz-w{fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
+    .wz-s{font:400 12.5px system-ui,sans-serif;fill:#6b655c}
+    .wz-pl{font:600 12px ui-monospace,monospace;fill:#fff}
+    .wz-pd{font:600 12px ui-monospace,monospace;fill:#1d1b18}
+  </style>
+  <rect width="760" height="330" rx="14" fill="#fff"/>
+  <!-- ESP32 -->
+  <rect x="24" y="50" width="168" height="230" rx="10" fill="#1f2a44"/>
+  <rect x="48" y="150" width="80" height="56" rx="4" fill="#c9ced8"/>
+  <text x="88" y="183" text-anchor="middle" style="font:700 13px system-ui;fill:#1f2a44">ESP32</text>
+  <rect x="86" y="270" width="44" height="20" rx="3" fill="#9aa3b2"/>
+  <text x="108" y="310" text-anchor="middle" class="wz-s">USB power</text>
+  <text x="178" y="94" text-anchor="end" class="wz-pl">G25</text>
+  <text x="178" y="134" text-anchor="end" class="wz-pl">G26</text>
+  <text x="178" y="174" text-anchor="end" class="wz-pl">G22</text>
+  <text x="178" y="214" text-anchor="end" class="wz-pl">GND</text>
+  <text x="178" y="254" text-anchor="end" class="wz-pl">V5</text>
+  <circle cx="192" cy="90" r="6" fill="#2f6fb5"/><circle cx="192" cy="130" r="6" fill="#e0a100"/>
+  <circle cx="192" cy="170" r="6" fill="#2aa36b"/><circle cx="192" cy="210" r="6" fill="#bbb"/><circle cx="192" cy="250" r="6" fill="#d6402b"/>
+  <!-- wires -->
+  <path class="wz-w" style="stroke:#2f6fb5" d="M198 90 H260 V70 H470"/>
+  <path class="wz-w" style="stroke:#e0a100" d="M198 130 H290 V100 H470"/>
+  <path class="wz-w" style="stroke:#2aa36b" d="M198 170 H320 V130 H470"/>
+  <path class="wz-w" style="stroke:#2b2b2b" d="M198 210 H350 V220 H470"/>
+  <path class="wz-w" style="stroke:#d6402b" d="M198 250 H470"/>
+  <!-- MAX98357A -->
+  <rect x="470" y="50" width="130" height="220" rx="8" fill="#6b3fa0"/>
+  <text x="540" y="290" text-anchor="middle" class="wz-pd">MAX98357A</text>
+  <text x="482" y="74" class="wz-pl">LRC</text>
+  <text x="482" y="104" class="wz-pl">BCLK</text>
+  <text x="482" y="134" class="wz-pl">DIN</text>
+  <text x="482" y="164" class="wz-pl" style="fill:#cdb8e6">GAIN</text>
+  <text x="482" y="194" class="wz-pl" style="fill:#cdb8e6">SD</text>
+  <text x="482" y="224" class="wz-pl">GND</text>
+  <text x="482" y="254" class="wz-pl">VIN</text>
+  <text x="560" y="180" text-anchor="middle" class="wz-s" style="fill:#e4d9f2;font-size:11px">not</text>
+  <text x="560" y="193" text-anchor="middle" class="wz-s" style="fill:#e4d9f2;font-size:11px">used</text>
+  <!-- speaker terminal -->
+  <rect x="582" y="120" width="18" height="60" rx="3" fill="#2aa36b"/>
+  <text x="591" y="140" text-anchor="middle" class="wz-pl" style="font-size:11px">+</text>
+  <text x="591" y="170" text-anchor="middle" class="wz-pl" style="font-size:11px">−</text>
+  <path class="wz-w" style="stroke:#d6402b" d="M600 136 H660 V128"/>
+  <path class="wz-w" style="stroke:#2b2b2b" d="M600 166 H680 V172"/>
+  <!-- speaker -->
+  <path d="M650 110 h20 v60 h-20 z" fill="#2b2b2b"/>
+  <path d="M670 110 L715 80 V200 L670 170 Z" fill="#444"/>
+  <path d="M726 115 q12 25 0 50" fill="none" stroke="#999" stroke-width="3" stroke-linecap="round"/>
+  <path d="M736 104 q20 36 0 72" fill="none" stroke="#bbb" stroke-width="3" stroke-linecap="round"/>
+  <text x="690" y="225" text-anchor="middle" class="wz-pd">Speaker</text>
+  <text x="690" y="241" text-anchor="middle" class="wz-s">4–8 Ω, 3 W</text>
+</svg>
+
+        <p class="muted">Parts: a <b>MAX98357A</b> I2S amplifier board and a small <b>4–8 Ω, 3 W speaker</b>. Leave GAIN and SD unconnected. Power the ESP32 from a USB charger of at least 1 A so the speaker stays loud and clear.</p>
+      </div>
+      <div class="wpane only-switch" data-w="relay">
 <svg class="wire-svg" viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring: ESP32 to a relay module that switches a device">
   <style>
     .wz-w{fill:none;stroke:#2b2b2b;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
@@ -189,9 +258,9 @@
     <details class="adv">
       <summary>Advanced</summary>
       <div class="grid">
-        <div><label class="check"><input type="checkbox" id="activeLow"> Relay module is “active LOW”</label></div>
-        <div><label class="check"><input type="checkbox" id="perUnit"> Pay more = run longer</label></div>
-        <div><label for="maxSec">Longest run <small>seconds</small></label><input id="maxSec" type="number" min="1" value="60"></div>
+        <div class="only-switch"><label class="check"><input type="checkbox" id="activeLow"> Relay module is “active LOW”</label></div>
+        <div class="only-switch"><label class="check"><input type="checkbox" id="perUnit"> Pay more = run longer</label></div>
+        <div class="only-switch"><label for="maxSec">Longest run <small>seconds</small></label><input id="maxSec" type="number" min="1" value="60"></div>
         <div><label class="check"><input type="checkbox" id="forceFlash"> Always reinstall firmware</label></div>
       </div>
     </details>
@@ -228,13 +297,13 @@
     </ul>
     <progress id="flashProgress" max="100" value="0"></progress>
     <div class="done-box" id="doneBox">
-      <b>Ready!</b> Pay your Lightning Address – the device switches on. The ESP32 can now be unplugged from the computer and powered by any USB charger.
+      <b>Ready!</b> <span class="only-switch">Pay your Lightning Address – the device switches on.</span><span class="only-sound">You will hear “ພ້ອມຮັບເງິນແລ້ວ”. Pay your Lightning Address – the soundbox says the amount.</span> The ESP32 can now be unplugged from the computer and powered by any USB charger.
       <div class="row" style="margin-top:12px"><button id="btnAnother">Set up another ESP32</button></div>
     </div>
     <details class="adv">
       <summary>Tools and log</summary>
       <div class="row" style="margin-top:12px">
-        <button type="button" class="ghost" id="btnTest">Test output now</button>
+        <button type="button" class="ghost" id="btnTest"><span class="only-switch">Test output now</span><span class="only-sound">Test sound (says 2,500 sats)</span></button>
         <button type="button" class="ghost" id="btnRead">Read settings from ESP32</button>
         <button type="button" class="ghost" id="btnDisconnect">Disconnect</button>
         <span class="status" id="toolStatus"></span>

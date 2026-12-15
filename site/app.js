@@ -11,7 +11,23 @@ const PINS = [
   [22, ""], [23, ""], [2, "on-board LED"],
 ];
 const PREFS_KEY = "sabaideeSwitch.prefs.v2";
-const REMEMBER = ["lnaddr", "ssid", "pin", "onSec", "maxSec", "activeLow", "perUnit"];
+const REMEMBER = ["lnaddr", "ssid", "pin", "onSec", "maxSec", "activeLow", "perUnit", "volume"];
+const MODE_KEY = PREFS_KEY + ".mode";
+let mode = "switch"; // "switch" or "soundbox"
+const FW_NAMES = { switch: "Sabaidee Switch", soundbox: "Sabaidee Soundbox" };
+
+function setMode(m) {
+  mode = m === "soundbox" ? "soundbox" : "switch";
+  document.body.classList.toggle("mode-soundbox", mode === "soundbox");
+  for (const b of document.querySelectorAll(".modes .mode")) b.classList.toggle("on", b.dataset.mode === mode);
+  $("modeTitle").textContent = mode === "soundbox" ? "Soundbox" : "Switch";
+  document.title = mode === "soundbox"
+    ? "Sabaidee Soundbox – say Lightning payments out loud"
+    : "Sabaidee Switch – turn anything on with Bitcoin Lightning";
+  try { localStorage.setItem(MODE_KEY, mode); } catch {}
+  if (location.hash !== "#" + mode) history.replaceState(null, "", "#" + mode);
+  if (manifest) setStatus("fwInfo", "Firmware " + manifest.version);
+}
 
 let port = null;
 let link = null;
@@ -345,7 +361,8 @@ function buildConfig() {
   }
   $("ssid").value = $("ssid").value.trim(); // a stray space makes the network "not found"
   if (!$("ssid").value) throw new Error("Step 2: enter the Wi-Fi name.");
-  const onMs = Math.round(num("onSec") * 1000);
+  const sound = mode === "soundbox";
+  const onMs = sound ? 5000 : Math.round(num("onSec") * 1000);
   if (!(onMs > 0)) throw new Error("Step 2: “Switch on for” must be more than 0 seconds.");
   const u = new URL(addrInfo.base);
   // "Pay more = run longer" counts in units of the address' minimum (only for sats-priced links).
@@ -359,11 +376,12 @@ function buildConfig() {
     inkey: addrInfo.key,
     link: addrInfo.linkId,
     channel: "",
-    pin: num("pin"),
-    activeLow: $("activeLow").checked,
-    minSats: price,
+    pin: sound ? 13 : num("pin"),
+    activeLow: sound ? false : $("activeLow").checked,
+    minSats: sound ? 1 : price,
     onMs,
-    perUnit: $("perUnit").checked && !addrInfo.fiat,
+    perUnit: sound ? false : $("perUnit").checked && !addrInfo.fiat,
+    volume: num("volume"),
     maxMs: Math.max(onMs, Math.round(num("maxSec") * 1000)),
     memo: "",
     address: addrInfo.addr,
@@ -411,7 +429,8 @@ async function deviceVersion() {
   if (!(await enterSetupMode(5000))) return null;
   try {
     const line = await link.command("/info", (l) => l.startsWith("/info "), 2000);
-    return JSON.parse(line.slice(6)).version || null;
+    const i = JSON.parse(line.slice(6));
+    return i.version ? `${i.name}|${i.version}` : null;
   } catch {
     return "unknown";
   }
@@ -436,7 +455,7 @@ async function flashFirmware() {
       throw new Error("Could not start the ESP32 bootloader. Hold the BOOT button, tap EN/RST, release BOOT, then press the button again.");
     }
     const chip = loader.chip.CHIP_NAME;
-    const build = manifest.builds.find((b) => b.chip.toUpperCase() === chip.toUpperCase());
+    const build = manifest.builds.find((b) => (b.variant || "switch") === mode && b.chip.toUpperCase() === chip.toUpperCase());
     if (!build) throw new Error(`This board is ${chip}. This site supports ${manifest.builds.map((b) => b.chip).join(", ")} for now.`);
     stepState("flash", "run", "downloading");
     const res = await fetch("firmware/" + build.file, { cache: "no-store" });
@@ -498,10 +517,16 @@ async function setup() {
     current = "flash";
     stepState("flash", "run", "checking what is installed");
     const installed = await deviceVersion();
-    if (installed && manifest && installed === manifest.version && !$("forceFlash").checked) {
-      stepState("flash", "done", `already ${installed}`);
+    const want = `${FW_NAMES[mode]}|${manifest?.version}`;
+    if (installed && manifest && installed === want && !$("forceFlash").checked) {
+      stepState("flash", "done", `already ${manifest.version}`);
     } else {
-      log(installed ? `Installed ${installed}, updating to ${manifest?.version}.` : "No Sabaidee Switch firmware found – installing.", "me");
+      const [iname, iver] = (installed || "").split("|");
+      log(!installed || installed === "unknown"
+        ? `No ${FW_NAMES[mode]} firmware found – installing.`
+        : iname !== FW_NAMES[mode]
+          ? `This ESP32 has ${iname} – installing ${FW_NAMES[mode]} ${manifest?.version}.`
+          : `Installed ${iver}, updating to ${manifest?.version}.`, "me");
       await flashFirmware();
       stepState("flash", "done", manifest.version);
     }
@@ -550,6 +575,15 @@ async function another() {
 
 async function testOutput() {
   if (!link) throw new Error("Press “Connect & set up ESP32” first.");
+  if (mode === "soundbox") {
+    setStatus("toolStatus", "Playing “ໄດ້ຮັບ ສອງພັນຫ້າຮ້ອຍ ແຊັດ”…");
+    await requireSetupMode();
+    const reply = await link.command(`/say 2500 ${$("volume").value}`, (l) => l === "/ok say" || l.startsWith("/error"), 15000);
+    if (reply.startsWith("/error")) throw new Error("This ESP32 has the Switch firmware – run “Connect & set up ESP32” in Soundbox mode first.");
+    await link.write("/reboot\n");
+    setStatus("toolStatus", "Done – did you hear it?", "ok");
+    return;
+  }
   const pin = Number($("pin").value);
   const ms = Math.min(10000, Math.max(200, Math.round(Number($("onSec").value) * 1000) || 2000));
   setStatus("toolStatus", `GPIO ${pin} on for ${(ms / 1000).toFixed(1)} s…`);
@@ -574,6 +608,7 @@ async function readSettings() {
   $("pin").dispatchEvent(new Event("change"));
   $("onSec").value = (c.onMs || 5000) / 1000;
   $("perUnit").checked = !!c.perUnit;
+  if (c.volume) { $("volume").value = c.volume; $("volume").dispatchEvent(new Event("input")); }
   if (c.address) $("lnaddr").value = c.address;
   if (c.inkey) $("inkey").value = c.inkey;
   if (c.channel) log("This ESP32 uses the old webhook method, which LNbits v1.7+ blocks. Press “Connect & set up ESP32” to switch it to the key method.", "err");
@@ -622,6 +657,14 @@ function init() {
     sel.appendChild(o);
   }
   loadPrefs();
+  let start = location.hash.replace("#", "");
+  if (start !== "soundbox" && start !== "switch") { try { start = localStorage.getItem(MODE_KEY) || "switch"; } catch { start = "switch"; } }
+  setMode(start);
+  for (const b of document.querySelectorAll(".modes .mode")) b.onclick = () => setMode(b.dataset.mode);
+  window.addEventListener("hashchange", () => setMode(location.hash.replace("#", "")));
+  const showVol = () => ($("volumeVal").textContent = $("volume").value + "%");
+  $("volume").addEventListener("input", showVol);
+  showVol();
   if (!$("pin").value) $("pin").value = "13"; // a saved pin that is no longer offered
 
   if (!("serial" in navigator)) $("browserNotice").classList.add("show");

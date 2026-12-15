@@ -71,6 +71,28 @@ The Wi-Fi password and key go only to their ESP32 over USB, and the key to their
 | `onMs`, `perUnit`, `minSats`, `maxMs` | run time, “pay more = run longer” (per `minSats`), upper limit |
 | `memo` | optional memo text filter |
 
+## Soundbox (says payments out loud in Lao)
+
+Pick the **🔊 Soundbox** tab on the website (or open `…/#soundbox`). Setup is the same: Lightning Address and invoice/read key, Wi-Fi, then one button.
+Instead of a relay, the ESP32 speaks through a MAX98357A I2S amplifier. Every payment to the address plays a chime and then, for example, “ໄດ້ຮັບ ສອງພັນຫ້າຮ້ອຍ ແຊັດ” (received 2,500 sats).
+On power-up it says “ພ້ອມຮັບເງິນແລ້ວ” once it is connected.
+
+| ESP32 | MAX98357A |
+|---|---|
+| G25 | LRC |
+| G26 | BCLK |
+| G22 | DIN |
+| GND | GND |
+| V5 | VIN |
+
+GAIN and SD stay unconnected. Use a 4–8 Ω, 3 W speaker.
+
+- **Firmware:** the `soundbox` PlatformIO env (`-DSOUNDBOX`, `huge_app.csv` partitions), built next to the relay firmware. The website installs the right one for the chosen tab.
+- **Lao numbers:** `firmware/src/lao_number.h`, which follows standard Lao reading (25,000 = ຊາວຫ້າພັນ, 101 = ໜຶ່ງຮ້ອຍເອັດ).
+- **Voice:** 20 word clips, woman’s voice “keomany” from [SiangMuan](https://siangmuan.com), stored in `firmware/voice/lo_keomany/`.
+  `python3 tools/make_voice.py firmware/voice/lo_keomany` turns them into `firmware/src/voice_lo.h` (16 kHz, about 350 KB).
+- **Several payments at once:** they are queued and announced one after another (up to 8).
+
 ## Wiring (relay module)
 
 ```
