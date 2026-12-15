@@ -11,6 +11,8 @@ Changes (everything else stays official):
   * Online PoS fixes: the rate is a decimal (1 LAK was rounded to 0 sats), robust LNbits
     replies (HTTP/1.0, no chunked parsing), payment check sends the key, 20 s Wi-Fi start-up.
   * QR brightness (keys 1 / 4) is shown on the QR screen and remembered after restart.
+  * ATM: with Wi-Fi the LNPoS checks LNbits every 3 s and shows WITHDRAWN + amount when the
+    customer has taken the sats, then goes back to the amount screen by itself.
   * Main menu: 0 = turn off (deep sleep, any key turns it on again).
   * Sleep/turn off wakes only on a real key press (rows held high, columns pulled down);
     the official wake pin floated, so moving the device turned it on.
@@ -223,19 +225,28 @@ bool checkInvoice()
 // Sabaidee: one HTTPS call to LNbits. Returns the HTTP status (-1 = cannot connect), body in out.
 int lnbitsCall(String method, String path, String payload, String key, String &out)
 {
+  String server = lnbitsServer;
+  server.trim();
+  while (server.endsWith("/")) server.remove(server.length() - 1);
+  if (!server.startsWith("http")) server = "https://" + server;
+  return httpsCall(method, server + path, payload, key, out);
+}
+
+// Sabaidee: one HTTPS request to a full URL (HTTP/1.0, so never a chunked reply).
+int httpsCall(String method, String url, String payload, String key, String &out)
+{
   out = "";
-  String host = lnbitsServer;
+  String host = url;
   host.trim();
   if (host.startsWith("https://")) host = host.substring(8);
   else if (host.startsWith("http://")) host = host.substring(7);
-  String base = "";
+  String base = "/";
   int slash = host.indexOf('/');
   if (slash >= 0)
   {
     base = host.substring(slash);
     host = host.substring(0, slash);
   }
-  while (base.endsWith("/")) base.remove(base.length() - 1);
   int port = 443;
   int colon = host.indexOf(':');
   if (colon >= 0)
@@ -251,7 +262,7 @@ int lnbitsCall(String method, String path, String payload, String key, String &o
     Serial.println("[lnbits] cannot connect to " + host);
     return -1;
   }
-  String req = method + " " + base + path + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: LNPoS\r\nAccept: application/json\r\n";
+  String req = method + " " + base + " HTTP/1.0\r\nHost: " + host + "\r\nUser-Agent: LNPoS\r\nAccept: application/json\r\n";
   if (key != "") req += "X-Api-Key: " + key + "\r\n";
   if (method == "POST") req += "Content-Type: application/json\r\nContent-Length: " + String(payload.length()) + "\r\n";
   req += "Connection: close\r\n\r\n" + payload;
@@ -267,7 +278,8 @@ int lnbitsCall(String method, String path, String payload, String key, String &o
   int status = resp.startsWith("HTTP/") ? resp.substring(resp.indexOf(' ') + 1).toInt() : 0;
   int h = resp.indexOf("\r\n\r\n");
   if (h >= 0) out = resp.substring(h + 4);
-  Serial.println("[lnbits] " + method + " " + path + " -> " + String(status));
+  int q = base.indexOf('?');
+  Serial.println("[http] " + method + " " + (q >= 0 ? base.substring(0, q) : base) + " -> " + String(status));
   if (status < 200 || status > 299) Serial.println(out.substring(0, 300));
   return status;
 }
@@ -661,6 +673,105 @@ void keypadWakeRelease()
     gpio_hold_dis((gpio_num_t)rowPins[i]);
   for (byte i = 0; i < cols; i++)
     rtc_gpio_deinit((gpio_num_t)colPins[i]);
+}
+"""
+
+
+# ---- ATM: show when the customer has withdrawn
+# The official ATM QR stays until * is pressed - the LNPoS never learns that the sats were taken.
+# With Wi-Fi it now asks the FOSSA LNURL every 3 s; once LNbits answers "already claimed" it shows
+# WITHDRAWN + the amount and goes back to the amount screen by itself.
+s = rep(s, """          qrShowCodeLNURL(" *MENU");
+
+          while (unConfirmed)
+          {
+            key_val = "";
+            getKeypad(false, true, false, false);
+            handleBrightnessAdjust(key_val, LNURLATM);
+
+            if (key_val == "*")
+            {
+              unConfirmed = false;
+            }
+          }""", """          qrShowCodeLNURL(" *MENU");
+          atmWaitHint();
+          String atmUrl = preparedURL;
+          String atmAmount = amountToShow + " " + currencyATM;
+          uint32_t lastCheck = millis();
+          bool claimed = false;
+
+          while (unConfirmed)
+          {
+            key_val = "";
+            getKeypad(false, true, false, false);
+            handleBrightnessAdjust(key_val, LNURLATM);
+
+            if (key_val == "*")
+            {
+              unConfirmed = false;
+            }
+            else if (WiFi.status() == WL_CONNECTED && millis() - lastCheck > 3000)
+            {
+              lastCheck = millis();
+              if (atmIsClaimed(atmUrl))
+              {
+                claimed = true;
+                break;
+              }
+            }
+          }
+          if (claimed)
+          {
+            Serial.println("[atm] withdrawn: " + atmAmount);
+            tft.fillScreen(TFT_BLACK);
+            tft.setTextSize(3);
+            tft.setTextColor(TFT_GREEN, TFT_BLACK);
+            tft.setCursor(10, 25);
+            tft.println("WITHDRAWN");
+            tft.setTextSize(2);
+            tft.setTextColor(TFT_WHITE, TFT_BLACK);
+            tft.setCursor(10, 70);
+            tft.println(atmAmount);
+            tft.setCursor(10, 110);
+            tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
+            tft.println("next customer...");
+            timeOfLastInteraction = millis();
+            delay(5000);
+            inputs = "";
+            dataIn = "";
+            isATMMoneyNumber(true);
+          }""")
+s = rep(s, """  case LNURLATM:
+    qrShowCodeLNURL(" *MENU");
+    break;""", """  case LNURLATM:
+    qrShowCodeLNURL(" *MENU");
+    atmWaitHint();
+    break;""")
+# the ATM amount uses the ATM currency (official code used the Offline PoS currency here)
+s = rep(s, """  int multipler = pow(10, 2);
+  if (currencyPoS == "sat")""", """  int multipler = pow(10, 2);
+  if ((selection == "ATM" ? currencyATM : currencyPoS) == "sat")""")
+s += r"""
+
+// ---------------------------------------------------------------- Sabaidee: ATM withdrawn check
+void atmWaitHint()
+{
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_BLACK, qrScreenBgColour);
+  tft.setCursor(4, 80);
+  tft.print(WiFi.status() == WL_CONNECTED ? "WAITING.." : "NO WIFI");
+  tft.setCursor(4, 92);
+  tft.print(WiFi.status() == WL_CONNECTED ? "" : "* = DONE");
+}
+
+// true once LNbits says this withdraw QR was used
+bool atmIsClaimed(String url)
+{
+  String body;
+  if (httpsCall("GET", url, "", "", body) <= 0)
+    return false;
+  body.toLowerCase();
+  return body.indexOf("already claimed") >= 0;
 }
 """
 
