@@ -335,7 +335,7 @@
       <ol>
         <li>Go to <b>Settings</b> (on a new device it opens by itself).</li>
         <li>Type your current <b>PIN</b> if it asks (a new device has none).</li>
-        <li>When it shows <b>“HOLD 1 FOR USB”</b>, press <b>1</b> straight away (it only waits 2 seconds). The screen then says <b>USB Config</b>.</li>
+        <li>When it shows <b>“HOLD 1 FOR USB”</b>, press <b>1</b> within 5 seconds. The screen then says <b>USB Config</b>.</li>
       </ol>
       <p class="muted" style="margin:8px 0 0">This page continues by itself as soon as the LNPoS is ready.</p>
     </div>
@@ -350,18 +350,24 @@
       <b>Ready!</b> <span class="only-switch">Pay your Lightning Address – the device switches on.</span><span class="only-sound">You will hear “ພ້ອມຮັບເງິນແລ້ວ”. Pay your Lightning Address – the soundbox says the amount.</span><span class="not-lnpos"> The ESP32 can now be unplugged from the computer and powered by any USB charger.</span><span class="only-lnpos">The LNPoS restarts with your settings. Pick a mode from its menu. Settings and the ATM are opened with your PIN.</span>
       <div class="row" style="margin-top:12px"><button id="btnAnother">Set up another <span class="not-lnpos">ESP32</span><span class="only-lnpos">LNPoS</span></button></div>
     </div>
-    <details class="adv">
+    <details class="adv" id="toolsBox">
       <summary>Tools and log</summary>
       <div class="row" style="margin-top:12px">
         <button type="button" class="ghost not-lnpos" id="btnTest"><span class="only-switch">Test output now</span><span class="only-sound">Test sound (says 2,500 sats)</span></button>
         <button type="button" class="ghost not-lnpos" id="btnRead">Read settings from ESP32</button>
         <button type="button" class="ghost" id="btnDisconnect">Disconnect</button>
+        <button type="button" class="ghost" id="btnCopyLog">Copy log</button>
         <span class="status" id="toolStatus"></span>
       </div>
       <div class="log" id="log" aria-live="polite"></div>
     </details>
   </section>
 
+  <details class="help">
+    <summary>Change the Wi-Fi later – no computer needed</summary>
+    <p class="not-lnpos"><b>Switch and Soundbox:</b> hold the <b>BOOT</b> button on the ESP32 for 3 seconds (it also happens by itself when the saved Wi-Fi doesn’t work). The LED blinks fast<span class="only-sound"> and the soundbox chimes twice</span>. On your phone, join the Wi-Fi <b>Sabaidee-Switch-XXXX</b> / <b>Sabaidee-Soundbox-XXXX</b> – a setup page opens (or go to <code>192.168.4.1</code>). Pick the new Wi-Fi, type the password, press <b>Save</b>. The device restarts and joins it. Your Lightning Address and key are not changed and never shown.</p>
+    <p class="only-lnpos"><b>LNPoS:</b> open <b>Settings</b>, type your PIN, press <b>4</b> (WIFI). The screen shows a hotspot name <b>LNPoS-XXXX</b> – join it with your phone, a setup page opens (or go to <code>192.168.4.1</code>). Pick the new Wi-Fi, type the password, <b>Save</b>. Press <b>*</b> on the keypad to cancel.</p>
+  </details>
   <details class="help">
     <summary>How does it work?</summary>
     <p>LNbits announces every payment of a wallet on its own websocket, <code>wss://&lt;server&gt;/api/v1/ws/&lt;invoice key&gt;</code>. The ESP32 listens there with the wallet’s invoice/read key and switches on only for payments made to your Lightning Address (LNbits tags them with the Pay Link’s id). No bitcoinSwitch extension, no webhook and no extra server are needed, and it works on every LNbits version.</p>

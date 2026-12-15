@@ -565,7 +565,7 @@ async function setup() {
     link.waitFor((l) => l.startsWith("[wifi] connected"), 40000).then(() => stepState("online", "run", "Wi-Fi OK, connecting to LNbits")).catch(() => {});
     await link.write("/reboot\n");
     const first = await Promise.race([wsOk, wifiFail]);
-    if (first === "wifi") throw new Error(`Could not join Wi-Fi “${cfg.ssid}”: ${wifiWhy || "check the name and password"}. Fix it and press the button again.`);
+    if (first === "wifi") throw new Error(`Could not join Wi-Fi “${cfg.ssid}”: ${wifiWhy || "check the name and password"}. Fix it and press the button again – or join the device’s own Wi-Fi “Sabaidee-…” with your phone to change it there.`);
     if (first !== "ok") throw new Error("The ESP32 joined Wi-Fi but could not reach LNbits. Check the server name and that the ESP32’s Wi-Fi has internet.");
     stepState("online", "done", "listening for payments");
     $("doneBox").classList.add("show");
@@ -820,6 +820,7 @@ async function task(fn, statusId) {
   } catch (e) {
     const msg = e?.message || String(e);
     log("Error: " + msg, "err");
+    $("toolsBox").open = true;
     if (statusId && !e?.shown) setStatus(statusId, msg, "bad");
   } finally {
     busy = false;
@@ -879,6 +880,21 @@ function init() {
   $("btnTest").onclick = () => task(testOutput, "toolStatus");
   $("btnRead").onclick = () => task(readSettings, "toolStatus");
   $("btnDisconnect").onclick = () => task(disconnect, "toolStatus");
+  $("btnCopyLog").onclick = async () => {
+    const text = [...logEl.childNodes].map((n) => n.textContent).join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const t = document.createElement("textarea");
+      t.value = text;
+      document.body.appendChild(t);
+      t.select();
+      document.execCommand("copy");
+      t.remove();
+    }
+    $("btnCopyLog").textContent = "Copied ✓";
+    setTimeout(() => ($("btnCopyLog").textContent = "Copy log"), 1500);
+  };
 
   updateButtons();
   loadManifest();

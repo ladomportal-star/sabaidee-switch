@@ -71,6 +71,22 @@ The Wi-Fi password and key go only to their ESP32 over USB, and the key to their
 | `onMs`, `perUnit`, `minSats`, `maxMs` | run time, “pay more = run longer” (per `minSats`), upper limit |
 | `memo` | optional memo text filter |
 
+## Change the Wi-Fi without a computer
+
+**Switch / Soundbox:**
+1. Open the setup hotspot. It opens by itself when the saved Wi-Fi doesn't connect or is lost for 3 minutes, or you can hold **BOOT** for 3 s.
+2. The ESP32 opens the Wi-Fi hotspot `Sabaidee-Switch-XXXX` / `Sabaidee-Soundbox-XXXX`. The LED blinks fast and the soundbox chimes twice.
+3. Join it with a phone. A setup page opens (captive portal, or `http://192.168.4.1`).
+4. Pick the network, type the password and save. The device restarts.
+
+- **Only `ssid`/`password` change.** The key and other settings are never shown or changed.
+- **The hotspot closes itself** when the old Wi-Fi works again and no phone is connected, and it restarts after 10 minutes.
+
+**LNPoS:**
+1. On the keypad, open Settings → PIN → **4 WIFI**.
+2. The screen shows the hotspot name `LNPoS-XXXX`. Join it with a phone; the same kind of page updates `config_wifi_ssid`/`config_wifi_password` in `elements.json`.
+3. Press **\*** on the keypad to cancel.
+
 ## Soundbox (says payments out loud in Lao)
 
 Pick the **🔊 Soundbox** tab on the website (or open `…/#soundbox`). Setup is the same: Lightning Address and invoice/read key, Wi-Fi, then one button.
@@ -107,8 +123,13 @@ Hardware: a LilyGO T-Display (ESP32) with the LilyGO keypad, i.e. the LNPoS kit.
 | ATM | the string from the LNbits **FOSSA** extension, opened with the PIN |
 | OnChain | an xPub (Advanced) |
 
+The firmware is the official LNbits LNPoS source (pinned commit) with one patch, `lnpos/patch_lnpos.py`:
+- **Settings → 3 CURRENCY:** pick from up to 4 currencies chosen on the website (`config_currencies`, e.g. `LAK,USD,sat`). The choice is remembered, and decimals follow the currency.
+- **Settings → 4 WIFI:** change the Wi-Fi from a phone.
+- **5 seconds** to press the key on the Settings screen, instead of 2.
+
 Setup:
-1. **Connect & set up LNPoS** installs the firmware (optional). The page then asks you to open Settings on the keypad, enter the PIN, and press **1** within 2 seconds for **USB Config**.
+1. **Connect & set up LNPoS** installs the firmware (optional). The page then asks you to open Settings on the keypad, enter the PIN, and press **1** within 5 seconds for **USB Config**.
 2. The page writes `elements.json` with the same names as the official installer. It reads the file back to check it, then restarts the LNPoS.
 
 The PIN (4–6 digits) protects Settings and the ATM.

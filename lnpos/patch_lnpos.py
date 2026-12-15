@@ -9,6 +9,8 @@ Changes (everything else stays official):
     Offline PoS and ATM use the decimals of their own currency.
   * "sat" works without asking LNbits for a rate.
   * The Settings screen waits 5 s for the key instead of 2 s.
+  * Settings → 4 WIFI: the LNPoS opens a hotspot "LNPoS-XXXX"; join it with a phone and
+    change the Wi-Fi name/password on a web page - no computer needed. * cancels.
 
 usage: python3 patch_lnpos.py path/to/LNPoS/lnpos
 """
@@ -106,7 +108,7 @@ void currencyLoop()
 
 # Settings screen: add "3 CURRENCY", wait 5 s
 s = rep(s, 'error("   SETTINGS", "HOLD 1 FOR USB \\nHOLD 2 TO RESET", "");',
-        'error("   SETTINGS", "1 USB   2 RESET", "3 CURRENCY");')
+        'error("   SETTINGS", "1 USB   2 RESET", "3 CURRENCY 4 WIFI");')
 s = rep(s, '''      int count = 0;
       while (count < 10)''', '''      int count = 0;
       while (count < 25)''')
@@ -116,6 +118,10 @@ s = rep(s, '''        if (key == '2')
         }''', '''        if (key == '2')
         {
           ESP.restart();
+        }
+        if (key == '4')
+        {
+          wifiSetupPortal();
         }
         if (key == '3')
         {
@@ -160,6 +166,162 @@ s = rep(s, '''void lnurlATMMain()
 {
   fiatDecimalPlaces = currencyDecimals(currencyATM);
   pinToShow = "";''')
+
+s = rep(s, "#include <ArduinoJson.h>", """#include <ArduinoJson.h>
+#include <WebServer.h>
+#include <DNSServer.h>""")
+
+s += r'''
+
+// ---------------------------------------------------------------- Wi-Fi setup hotspot (Sabaidee)
+// Settings -> 4: change the Wi-Fi name/password from a phone. Keys and strings are never shown.
+
+static String portalEsc(const String &in)
+{
+  String o;
+  for (size_t i = 0; i < in.length(); i++)
+  {
+    char ch = in[i];
+    if (ch == '&') o += "&amp;";
+    else if (ch == '<') o += "&lt;";
+    else if (ch == '>') o += "&gt;";
+    else if (ch == '"') o += "&quot;";
+    else o += ch;
+  }
+  return o;
+}
+
+// update only config_wifi_ssid / config_wifi_password in elements.json
+String saveWifiToElements(String newSsid, String newPassword, bool keepPassword)
+{
+  newSsid.trim();
+  if (newSsid.length() == 0) return "Please enter the Wi-Fi name";
+  if (newPassword.length() > 0 && newPassword.length() < 8) return "A Wi-Fi password has at least 8 characters";
+  File f = FlashFS.open(PARAM_FILE, "r");
+  if (!f) return "No settings yet - set up the LNPoS from the website first";
+  JsonDocument doc;
+  DeserializationError e = deserializeJson(doc, f.readString());
+  f.close();
+  if (e) return "Saved settings are damaged - set it up from the website again";
+  bool haveSsid = false, havePw = false;
+  for (JsonObject elem : doc.as<JsonArray>())
+  {
+    const char *n = elem["name"];
+    if (!n) continue;
+    if (strcmp(n, "config_wifi_ssid") == 0) { elem["value"] = newSsid; haveSsid = true; }
+    if (strcmp(n, "config_wifi_password") == 0) { if (!keepPassword) elem["value"] = newPassword; havePw = true; }
+  }
+  JsonArray arr = doc.as<JsonArray>();
+  if (!haveSsid) { JsonObject o = arr.add<JsonObject>(); o["name"] = "config_wifi_ssid"; o["value"] = newSsid; }
+  if (!havePw) { JsonObject o = arr.add<JsonObject>(); o["name"] = "config_wifi_password"; o["value"] = keepPassword ? "" : newPassword; }
+  File w = FlashFS.open(PARAM_FILE, FILE_WRITE);
+  if (!w) return "Could not save";
+  serializeJson(doc, w);
+  w.close();
+  return "";
+}
+
+void wifiSetupPortal()
+{
+  uint64_t mac = ESP.getEfuseMac();
+  char tail[5];
+  snprintf(tail, sizeof(tail), "%04X", (unsigned)((mac >> 32) & 0xFFFF));
+  String ap = String("LNPoS-") + tail;
+
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextColor(TFT_ORANGE, TFT_BLACK);
+  tft.setTextSize(2);
+  tft.setCursor(0, 8);
+  tft.println("  - WIFI SETUP -");
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.println("Scanning...");
+
+  WiFi.disconnect();
+  WiFi.mode(WIFI_STA);
+  int n = WiFi.scanNetworks();
+  String options;
+  for (int i = 0; i < n && i < 20; i++)
+  {
+    String name = WiFi.SSID(i);
+    if (name.length() == 0 || options.indexOf("value=\"" + portalEsc(name) + "\"") >= 0) continue;
+    options += "<option value=\"" + portalEsc(name) + "\">" + portalEsc(name) + "</option>";
+  }
+  WiFi.scanDelete();
+
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(ap.c_str());
+  delay(100);
+  DNSServer dns;
+  dns.start(53, "*", WiFi.softAPIP());
+  WebServer server(80);
+  String message;
+  bool messageIsError = false;
+  bool saved = false;
+
+  auto page = [&]() {
+    String h = "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>LNPoS Wi-Fi</title><style>"
+               "body{font-family:system-ui,sans-serif;background:#faf8f5;color:#1d1b18;margin:0;padding:22px}main{max-width:420px;margin:auto}"
+               "h1{font-size:22px;margin:0 0 4px}p{color:#6b655c}label{display:block;font-weight:600;margin:14px 0 4px}"
+               "input,select{width:100%;box-sizing:border-box;font-size:17px;padding:11px;border:1px solid #d9d2c7;border-radius:10px;background:#fff}"
+               "button{margin-top:18px;width:100%;font-size:18px;font-weight:700;padding:13px;border:0;border-radius:10px;background:#f2a900;color:#3a2a00}"
+               ".ok{background:#e9f7ef;color:#14532d;padding:14px;border-radius:10px}.err{background:#fdecea;color:#7a1f16;padding:12px;border-radius:10px}"
+               ".check{display:flex;gap:8px;align-items:center;font-weight:400}.check input{width:auto}</style></head><body><main>"
+               "<h1>LNPoS Wi-Fi</h1><p>Change the Wi-Fi &middot; &#3739;&#3784;&#3746;&#3737; Wi-Fi</p>";
+    if (message.length()) h += "<div class=\"" + String(messageIsError ? "err" : "ok") + "\">" + portalEsc(message) + "</div>";
+    h += "<form method=\"post\" action=\"/save\"><label>Wi-Fi network <small>(2.4 GHz)</small></label>"
+         "<select onchange=\"document.getElementById('s').value=this.value\"><option value=\"\">&ndash; choose &ndash;</option>" + options + "</select>"
+         "<label for=\"s\">Wi-Fi name</label><input id=\"s\" name=\"ssid\" autocomplete=\"off\" autocapitalize=\"none\" value=\"" + portalEsc(ssid) + "\">"
+         "<label for=\"p\">Password</label><input id=\"p\" name=\"password\" type=\"password\" autocomplete=\"off\">"
+         "<label class=\"check\"><input type=\"checkbox\" name=\"keep\" value=\"1\"> Keep the current password</label>"
+         "<button type=\"submit\">Save and restart</button></form>"
+         "<p><small>Only the Wi-Fi changes. Your LNbits key, PoS and ATM settings stay as they are.</small></p></main></body></html>";
+    server.send(200, "text/html; charset=utf-8", h);
+  };
+  server.on("/", HTTP_GET, [&]() { message = ""; page(); });
+  server.on("/save", HTTP_POST, [&]() {
+    String err = saveWifiToElements(server.arg("ssid"), server.arg("password"), server.hasArg("keep"));
+    if (err.length()) { message = err; messageIsError = true; page(); return; }
+    message = "Saved! The LNPoS restarts and joins \"" + server.arg("ssid") + "\". You can close this page.";
+    messageIsError = false;
+    page();
+    saved = true;
+  });
+  server.onNotFound([&]() { server.sendHeader("Location", "http://192.168.4.1/", true); server.send(302, "text/plain", ""); });
+  server.begin();
+
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextColor(TFT_ORANGE, TFT_BLACK);
+  tft.setCursor(0, 8);
+  tft.println("  - WIFI SETUP -");
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.println("Phone: join Wi-Fi");
+  tft.setTextColor(TFT_GREEN, TFT_BLACK);
+  tft.println(" " + ap);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.println("Page opens, or go");
+  tft.println(" to 192.168.4.1");
+  tft.setCursor(0, 120);
+  tft.print(" * CANCEL");
+  Serial.println("[portal] hotspot " + ap + " open, page at http://192.168.4.1");
+
+  uint32_t started = millis();
+  while (true)
+  {
+    dns.processNextRequest();
+    server.handleClient();
+    if (saved)
+    {
+      delay(1500);
+      error("   SAVED", " RESTARTING...", "");
+      delay(1000);
+      ESP.restart();
+    }
+    if (keypad.getKey() == '*' || millis() - started > 600000UL)
+      ESP.restart();
+    delay(2);
+  }
+}
+'''
 
 c = rep(c, '''      password = getJsonValue(doc, "config_wifi_password");''', '''      password = getJsonValue(doc, "config_wifi_password");
       currencyList = getJsonValue(doc, "config_currencies");
