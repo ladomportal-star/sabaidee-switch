@@ -56,16 +56,30 @@ jobs:
               --flash_mode keep --flash_freq keep --flash_size keep \
               0x1000 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $B/firmware.bin
           done
-          cat > site/firmware/manifest.json <<JSON
-          {
-            "name": "Sabaidee Switch",
-            "version": "${{ steps.ver.outputs.version }}",
-            "builds": [
-              { "variant": "switch", "chip": "ESP32", "file": "esp32/sabaidee-switch-esp32.bin", "offset": 0 },
-              { "variant": "soundbox", "chip": "ESP32", "file": "esp32/sabaidee-soundbox-esp32.bin", "offset": 0 }
-            ]
-          }
-          JSON
+          # official LNbits LNPoS firmware (MIT), packaged unchanged
+          LNPOS_VER=v1.0.0
+          mkdir -p /tmp/lnpos
+          if curl -fsSL -o /tmp/lnpos/app.bin https://github.com/lnbits/LNPoS/releases/download/$LNPOS_VER/lnpos.ino.bin \
+            && curl -fsSL -o /tmp/lnpos/part.bin https://github.com/lnbits/LNPoS/releases/download/$LNPOS_VER/lnpos.ino.partitions.bin \
+            && curl -fsSL -o /tmp/lnpos/boot.bin https://github.com/lnbits/LNPoS/releases/download/$LNPOS_VER/lnpos.ino.bootloader.bin; then
+            esptool.py --chip esp32 merge_bin -o site/firmware/esp32/lnpos-$LNPOS_VER.bin \
+              --flash_mode keep --flash_freq keep --flash_size keep \
+              0x1000 /tmp/lnpos/boot.bin 0x8000 /tmp/lnpos/part.bin 0xe000 "$BOOT_APP0" 0x10000 /tmp/lnpos/app.bin
+          else
+            echo "::warning::Could not download LNPoS $LNPOS_VER release files"
+          fi
+          python3 - <<PY
+          import json, os
+          builds = [
+              {"variant": "switch", "chip": "ESP32", "file": "esp32/sabaidee-switch-esp32.bin", "offset": 0},
+              {"variant": "soundbox", "chip": "ESP32", "file": "esp32/sabaidee-soundbox-esp32.bin", "offset": 0},
+          ]
+          if os.path.exists("site/firmware/esp32/lnpos-$LNPOS_VER.bin"):
+              builds.append({"variant": "lnpos", "chip": "ESP32", "file": "esp32/lnpos-$LNPOS_VER.bin", "offset": 0, "version": "LNPoS $LNPOS_VER"})
+          json.dump({"name": "Sabaidee Switch", "version": "${{ steps.ver.outputs.version }}", "builds": builds},
+                    open("site/firmware/manifest.json", "w"), indent=2)
+          PY
+          cat site/firmware/manifest.json
           ls -la site/firmware/esp32
 
       - uses: actions/upload-artifact@v4
