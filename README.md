@@ -83,9 +83,10 @@ On power-up it says “ພ້ອມຮັບເງິນແລ້ວ” once it 
 | G26 | BCLK |
 | G22 | DIN |
 | GND | GND |
-| V5 | VIN |
+| 3V3 | VIN |
 
 GAIN and SD stay unconnected. Use a 4–8 Ω, 3 W speaker.
+The MAX98357A runs on 3.3 V or 5 V; on 5 V (V5) it plays louder.
 
 - **Firmware:** the `soundbox` PlatformIO env (`-DSOUNDBOX`, `huge_app.csv` partitions), built next to the relay firmware. The website installs the right one for the chosen tab.
 - **Lao numbers:** `firmware/src/lao_number.h`, which follows standard Lao reading (25,000 = ຊາວຫ້າພັນ, 101 = ໜຶ່ງຮ້ອຍເອັດ).
