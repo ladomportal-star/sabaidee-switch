@@ -10,6 +10,9 @@ Changes (everything else stays official):
   * "sat" works without asking LNbits for a rate.
   * Online PoS fixes: the rate is a decimal (1 LAK was rounded to 0 sats), robust LNbits
     replies (HTTP/1.0, no chunked parsing), payment check sends the key, 20 s Wi-Fi start-up.
+  * QR brightness (keys 1 / 4) is shown on the QR screen and remembered after restart.
+  * Main menu: 0 = turn off (deep sleep, any key turns it on again).
+  * Offline PoS is hidden while Wi-Fi works (Online PoS is used); it returns when Wi-Fi is gone.
   * The Settings screen waits 5 s for the key instead of 2 s.
   * Settings → 4 WIFI: the LNPoS opens a hotspot "LNPoS-XXXX"; join it with a phone and
     change the Wi-Fi name/password on a web page - no computer needed. * cancels.
@@ -448,6 +451,148 @@ c = rep(c, '''      password = getJsonValue(doc, "config_wifi_password");''', ''
       currencyList = getJsonValue(doc, "config_currencies");
       applyCurrency();''')
 
+
+# ---- screen & power features
+# QR brightness: the official code saves the level (keys 1 / 4 on the QR screen) but never loads it
+s = rep(s, """  logo();
+  checkHardcoded();
+  readFiles();""", """  logo();
+  loadConfig();  // Sabaidee: restore the saved QR brightness
+  checkHardcoded();
+  readFiles();""")
+# show the brightness keys on every QR screen (left of the QR code)
+s = rep(s, """  tft.setCursor(0, 220);
+  tft.setTextSize(2);
+  tft.setTextColor(TFT_BLACK, TFT_WHITE);
+  tft.print(" *MENU");
+}""", """  qrKeyHint();
+}""")
+s = rep(s, """  tft.setCursor(0, 220);
+  tft.setTextSize(2);
+  tft.setTextColor(TFT_BLACK, TFT_WHITE);
+  tft.println(message);
+}""", """  qrKeyHint();
+  if (message.indexOf("#") >= 0)
+  {
+    tft.setCursor(4, 122);
+    tft.print("# = PIN");
+  }
+}""")
+# main menu: 0 = turn off
+s = rep(s, """void menuLoop()
+{
+  // footer/header
+  tft.fillScreen(TFT_BLACK);""", """void menuLoop()
+{
+  // footer/header
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_DARKGREY, TFT_BLACK);
+  tft.setCursor(180, 2);
+  tft.print("0 = OFF");""")
+s = rep(s, """      else if (key_val == "#")
+      {
+        selected = false;
+        btnloop = false;
+      }
+      else
+      {
+        updateBatteryStatus();
+        delay(100);
+      }""", """      else if (key_val == "#")
+      {
+        selected = false;
+        btnloop = false;
+      }
+      else if (key_val == "0")
+      {
+        powerOffDevice();  // returns only when cancelled
+        selection = "";
+        selected = false;
+        btnloop = false;
+      }
+      else
+      {
+        updateBatteryStatus();
+        delay(100);
+      }""")
+# Offline PoS only when Online PoS can't be used (no Wi-Fi / not set up)
+s = rep(s, """  else if (menuItemCheck[0] == -1 && WiFi.status() == WL_CONNECTED)
+  {
+    menuItemCheck[0] = 1;
+  }
+""", """  else if (menuItemCheck[0] == -1 && WiFi.status() == WL_CONNECTED)
+  {
+    menuItemCheck[0] = 1;
+  }
+  // Sabaidee: with working Wi-Fi the Online PoS is used, so hide Offline PoS; it comes back without Wi-Fi
+  if (secretPoS != "")
+  {
+    menuItemCheck[1] = (menuItemCheck[0] == 1) ? 0 : 1;
+  }
+  for (int i = 0; i < 5 && menuItemCheck[menuItemNo] != 1; i++)
+  {
+    menuItemNo = (menuItemNo + 1) % 5;
+  }
+""")
+
+s += r"""
+
+// ---------------------------------------------------------------- Sabaidee: QR key hint + turn off
+void qrKeyHint()
+{
+  tft.setTextSize(1);
+  tft.setTextColor(TFT_BLACK, qrScreenBgColour);
+  tft.setCursor(4, 30);
+  tft.print("BRIGHT");
+  tft.setCursor(4, 44);
+  tft.print("1 = +");
+  tft.setCursor(4, 56);
+  tft.print("4 = -");
+  tft.setCursor(4, 110);
+  tft.print("* = MENU");
+}
+
+void powerOffDevice()
+{
+  error("  TURN OFF?", " # = YES", " * = NO");
+  bool yes = false;
+  uint32_t asked = millis();
+  while (millis() - asked < 10000)
+  {
+    char k = keypad.getKey();
+    if (k == '#')
+    {
+      yes = true;
+      break;
+    }
+    if (k == '*')
+      break;
+    delay(20);
+  }
+  if (!yes)
+    return;
+  sleepAnimation();
+  if (isLilyGoKeyboard())
+  {
+    esp_sleep_enable_ext0_wakeup(GPIO_NUM_32, 1);  // any key wakes it
+  }
+  else
+  {
+    touchAttachInterrupt(T3, callback, 40);
+    esp_sleep_enable_touchpad_wakeup();
+  }
+  WiFi.disconnect(true);
+  tft.writecommand(TFT_DISPOFF);
+  tft.writecommand(TFT_SLPIN);
+#ifdef TFT_BL
+  digitalWrite(TFT_BL, LOW);
+#endif
+  Serial.println("Turned off by the user");
+  esp_deep_sleep_start();
+}
+"""
+
 ino.write_text(s)
 cfg.write_text(c)
-print("LNPoS patched: currency, Wi-Fi hotspot, Online PoS fixes")
+print("LNPoS patched: currency, Wi-Fi hotspot, Online PoS fixes, brightness, turn off, menu")
