@@ -1,5 +1,5 @@
 // Wi-Fi setup hotspot: change the Wi-Fi name/password from a phone, no computer needed.
-// Starts when the saved Wi-Fi does not work, when Wi-Fi is lost for 3 minutes,
+// Starts when the saved Wi-Fi does not work, when Wi-Fi is lost for 30 seconds,
 // or when the BOOT button is held for 3 seconds. The page never shows the LNbits key.
 #pragma once
 #include <Arduino.h>
@@ -10,12 +10,14 @@
 #include <ArduinoJson.h>
 
 #define PORTAL_TIMEOUT_MS (10UL * 60UL * 1000UL)
+#define WIFI_LOST_MS (30UL * 1000UL)  // open the hotspot after the Wi-Fi is gone this long
 #define BOOT_BUTTON 0
 
 static WebServer portalServer(80);
 static DNSServer portalDns;
 static bool portalOn = false;
 static uint32_t portalStarted = 0;
+static bool portalStaPaused = false;
 static uint32_t portalWifiOkSince = 0;
 static String portalNetworks;  // <option> list from the last scan
 static String portalSavedSsid;
@@ -153,6 +155,7 @@ void portalStart(const char *why) {
 }
 
 static void portalStop() {
+  if (portalStaPaused) { portalStaPaused = false; WiFi.setAutoReconnect(true); }
   portalServer.stop();
   portalDns.stop();
   WiFi.softAPdisconnect(true);
@@ -172,21 +175,27 @@ void portalService() {
   } else {
     pressedAt = 0;
   }
-  // Wi-Fi lost for 3 minutes
+  // Wi-Fi lost for 30 seconds
   if (WiFi.status() == WL_CONNECTED) wifiDownSince = 0;
   else if (!wifiDownSince) wifiDownSince = millis();
-  else if (!portalOn && millis() - wifiDownSince > 180000UL) portalStart("Wi-Fi lost for 3 minutes");
+  else if (!portalOn && millis() - wifiDownSince > WIFI_LOST_MS) portalStart("Wi-Fi lost for 30 seconds");
 
   if (!portalOn) return;
   portalDns.processNextRequest();
   portalServer.handleClient();
   // a phone joined: stop searching for the old Wi-Fi so the hotspot stays stable
-  static bool staPaused = false;
-  if (WiFi.softAPgetStationNum() > 0 && WiFi.status() != WL_CONNECTED && !staPaused) {
+  if (WiFi.softAPgetStationNum() > 0 && WiFi.status() != WL_CONNECTED && !portalStaPaused) {
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false);
-    staPaused = true;
+    portalStaPaused = true;
     Serial.println("[portal] phone connected - paused searching for the old Wi-Fi");
+  }
+  // the phone left without saving: look for the saved Wi-Fi again
+  if (WiFi.softAPgetStationNum() == 0 && portalStaPaused) {
+    portalStaPaused = false;
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(cfg.ssid.c_str(), cfg.password.c_str());
+    Serial.println("[portal] phone left - searching for the saved Wi-Fi again");
   }
   // close when Wi-Fi works and nobody is on the hotspot for 30 s
   if (WiFi.status() == WL_CONNECTED && WiFi.softAPgetStationNum() == 0) {

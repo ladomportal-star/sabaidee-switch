@@ -74,7 +74,7 @@ The Wi-Fi password and key go only to their ESP32 over USB, and the key to their
 ## Change the Wi-Fi without a computer
 
 **Switch / Soundbox:**
-1. Open the setup hotspot. It opens by itself when the saved Wi-Fi doesn't connect or is lost for 3 minutes, or you can hold **BOOT** for 3 s.
+1. Open the setup hotspot. It opens by itself when the saved Wi-Fi doesn't connect or is lost for 30 seconds, or you can hold **BOOT** for 3 s.
 2. The ESP32 opens the Wi-Fi hotspot `Sabaidee-Switch-XXXX` / `Sabaidee-Soundbox-XXXX`. The LED blinks fast and the soundbox chimes twice.
 3. Join it with a phone. A setup page opens (captive portal, or `http://192.168.4.1`).
 4. Pick the network, type the password and save. The device restarts.
