@@ -56,6 +56,16 @@
     background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
   .paylink.show { display: flex; }
   .hook { margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--accent); background: rgba(242,169,0,.08); font-size: 15px; }
+  .choice { border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-top: 12px; background: var(--bg); }
+  .choice-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .choice-head b { font-size: 15px; }
+  .choice-head button { padding: 4px 10px; font-size: 13px; }
+  .choice .addr-row { display: flex; gap: 8px; }
+  .choice .addr-row input { flex: 1; }
+  .choice-info { margin-top: 12px; display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  .choice-info img { width: 128px; height: 128px; image-rendering: pixelated; background: #fff; padding: 6px; border-radius: 8px; }
+  .choice-info .meta { flex: 1; min-width: 240px; }
+  .choice-info .hookurl { width: 100%; font-family: ui-monospace, monospace; font-size: 12.5px; }
   .hook ol { margin: 8px 0 10px; padding-left: 20px; }
   .paylink img { width: 168px; height: 168px; image-rendering: pixelated; background: #fff; padding: 8px; border-radius: 8px; }
   .paylink .t { font-weight: 700; font-size: 17px; }
@@ -91,28 +101,21 @@
   </header>
 
   <section class="step">
-    <h2><span class="num">1</span> Your Lightning Address</h2>
-    <p class="hint">Use a Lightning Address from an LNbits <b>Pay Link</b> (Pay Links extension → create a link with a username). No keys needed.</p>
-    <div class="grid">
-      <div class="full"><label for="lnaddr">Lightning Address</label><input id="lnaddr" placeholder="e.g. bubbles@your-lnbits.com" autocomplete="off" spellcheck="false" inputmode="email"></div>
-      <div class="full row"><button type="button" id="btnAddr">Check address</button><span class="status" id="addrStatus"></span></div>
-    </div>
-    <div class="paylink" id="linkCard">
-      <img id="linkQr" alt="Lightning Address QR code">
-      <div>
-        <div class="t" id="linkTitle"></div>
-        <div class="muted" id="linkInfo"></div>
-        <div class="row" style="margin-top:10px"><button type="button" class="ghost" id="btnPrint">Download printable QR</button></div>
-      </div>
-    </div>
-    <div class="hook" id="hookBox" hidden>
-      <b>One-time step in LNbits</b> – so LNbits tells your ESP32 about each payment:
+    <h2><span class="num">1</span> What people can pay for</h2>
+    <p class="hint">Each choice is one Lightning Address (an LNbits <b>Pay Link</b> with a username) that switches one GPIO pin. One ESP32 can have up to 8 choices – e.g. a vending machine with 8 products.</p>
+    <div id="choices"></div>
+    <div class="row" style="margin-top:12px"><button type="button" class="ghost" id="btnAddChoice">+ Add another choice</button></div>
+    <div class="hook" id="hookHelp" hidden>
+      <b>One-time step in LNbits, for each choice</b> – so LNbits tells your ESP32 about payments:
       <ol>
-        <li>Open <a id="lnurlpLink" href="#" target="_blank" rel="noopener">Pay Links in LNbits</a> and press the <b>edit</b> (pencil) button on <b id="hookLinkName"></b>.</li>
-        <li>Open <b>Advanced options</b> and paste this into <b>Webhook URL</b>, then press <b>Update</b>:</li>
+        <li>Open <a id="lnurlpLink" href="#" target="_blank" rel="noopener">Pay Links in LNbits</a> and press the <b>edit</b> (pencil) button on that choice’s link.</li>
+        <li>Open <b>Advanced options</b>, paste the choice’s webhook URL into <b>Webhook URL</b> and press <b>Update</b>.</li>
       </ol>
-      <div class="row"><input id="webhook" spellcheck="false" style="flex:1;min-width:240px;font-family:ui-monospace,monospace;font-size:13px"><button type="button" class="ghost" id="btnCopy">Copy</button></div>
-      <p class="muted" style="margin:8px 0 0">Keep this URL private – anyone who has it can switch your device. Already set a webhook for this address on another computer? Paste that URL here instead.</p>
+      <p class="muted" style="margin:0">Keep webhook URLs private – anyone who has one can switch your device.</p>
+      <details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Secret channel (advanced)</summary>
+        <p class="muted" style="margin:6px 0">All choices on this LNbits server share one secret channel. Setting up from another computer? Paste the channel from a webhook URL you already put in LNbits (the part after <code>/ws/</code>).</p>
+        <input id="channel" spellcheck="false" style="font-family:ui-monospace,monospace;font-size:13px">
+      </details>
     </div>
   </section>
 
@@ -122,8 +125,6 @@
     <div class="grid">
       <div><label for="ssid">Wi-Fi name</label><input id="ssid" autocomplete="off"></div>
       <div><label for="password">Wi-Fi password</label><input id="password" type="password" autocomplete="off"></div>
-      <div><label for="pin">Output pin <small>(GPIO wired to your relay/MOSFET)</small></label><select id="pin"></select></div>
-      <div><label for="onSec">Switch on for <small>seconds</small></label><input id="onSec" type="number" min="0.1" step="0.1" value="5"></div>
     </div>
     <details class="adv">
       <summary>Advanced</summary>
@@ -150,13 +151,12 @@
     </ul>
     <progress id="flashProgress" max="100" value="0"></progress>
     <div class="done-box" id="doneBox">
-      <b>Ready!</b> Pay your Lightning Address – the device switches on. The ESP32 can now be unplugged from the computer and powered by any USB charger.
-      <div class="row" style="margin-top:12px"><button class="ghost" id="btnSignal">Send a test signal (no payment)</button><button id="btnAnother">Set up another ESP32</button><span class="status" id="signalStatus"></span></div>
+      <b>Ready!</b> Pay one of your Lightning Addresses – or press <b>Test</b> on a choice above – and that output switches on. The ESP32 can now be unplugged from the computer and powered by any USB charger.
+      <div class="row" style="margin-top:12px"><button id="btnAnother">Set up another ESP32</button><span class="status" id="signalStatus"></span></div>
     </div>
     <details class="adv">
       <summary>Tools and log</summary>
       <div class="row" style="margin-top:12px">
-        <button type="button" class="ghost" id="btnTest">Test output now</button>
         <button type="button" class="ghost" id="btnRead">Read settings from ESP32</button>
         <button type="button" class="ghost" id="btnDisconnect">Disconnect</button>
         <span class="status" id="toolStatus"></span>
@@ -167,7 +167,7 @@
 
   <details class="help">
     <summary>How does it work?</summary>
-    <p>When someone pays your Lightning Address, the LNbits Pay Link calls its webhook. The webhook URL from step 1 points to your LNbits server’s own websocket channel, <code>/api/v1/ws/&lt;secret channel&gt;</code>, and sends the word <code>paid</code>. Your ESP32 listens on that channel and switches on. No API keys are stored anywhere, and no bitcoinSwitch extension or extra server is needed.</p>
+    <p>When someone pays your Lightning Address, the LNbits Pay Link calls its webhook. The webhook URL from step 1 points to your LNbits server’s own websocket channel, <code>/api/v1/ws/&lt;secret channel&gt;</code>, and sends <code>pay:&lt;name&gt;</code> (the Pay Link’s username). Your ESP32 listens on that channel and switches on the GPIO of that choice. No API keys are stored anywhere, and no bitcoinSwitch extension or extra server is needed.</p>
     <p class="muted">Self-hosted LNbits at home? If the webhook doesn’t arrive, your server may block calls to its own address – ask your LNbits admin to allow it.</p>
   </details>
   <details class="help">
@@ -176,7 +176,7 @@
   </details>
   <details class="help">
     <summary>Several devices?</summary>
-    <p>Give each device its own Pay Link (its own Lightning Address). To run several devices from <i>one</i> address, set them up on this computer with the same address – they share the same webhook and all switch on together.</p>
+    <p>One ESP32 can have up to 8 choices – one Lightning Address and one GPIO each. For more machines, set up each ESP32 with its own addresses. If two ESP32s use the same address, both switch on when it is paid.</p>
   </details>
   <details class="help">
     <summary>Device LED</summary>

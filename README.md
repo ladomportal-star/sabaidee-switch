@@ -9,10 +9,13 @@ When a Lightning payment reaches your LNbits wallet, the ESP32 switches a GPIO o
 1. You create a Lightning Address with the LNbits **Pay Links** extension (a Pay Link with a username).
 2. The flasher looks up the address (`/.well-known/lnurlp/<name>`) and finds your LNbits server.
    It then makes a secret webhook URL:
-   `https://<your-lnbits>/api/v1/ws/<secret channel>?data=paid`
+   `https://<your-lnbits>/api/v1/ws/<secret channel>?data=pay:<username>`
 3. You paste that URL once into the Pay Link’s **Advanced options → Webhook URL**.
-4. On every payment LNbits calls the webhook. This is LNbits’ own core websocket channel, so it sends the word `paid` to everyone listening on `<secret channel>`.
-5. The ESP32 listens on `wss://<your-lnbits>/api/v1/ws/<secret channel>` and switches on.
+4. On every payment LNbits calls the webhook. This is LNbits’ own core websocket channel, so it sends `pay:<username>` to everyone listening on `<secret channel>`.
+5. The ESP32 listens on `wss://<your-lnbits>/api/v1/ws/<secret channel>` and switches on the GPIO for that username.
+
+**Several choices per ESP32:** up to 8 Lightning Addresses, each with its own GPIO pin and run time (for example a vending machine).
+All choices share one secret channel, and the webhook `data` tells the ESP32 which choice was paid. A plain `paid` message switches the first choice.
 
 No invoice or admin key is stored on the ESP32 or in the browser. Keep the webhook URL private: anyone who knows the channel can send `paid` to it.
 The firmware still supports the older invoice-key mode (`inkey` in the settings) for people who prefer it.
@@ -43,9 +46,9 @@ To use your own domain, add it under Settings → Pages (Web Serial needs HTTPS,
 
 Use Chrome or Edge on a computer.
 
-1. **Your Lightning Address**: type it and press **Check address**. The page shows the payment QR, which you can download as a printable PNG.
+1. **What people can pay for**: add one choice per product: a Lightning Address, a GPIO pin and the seconds to stay on (up to 8). Press **Check** on each. The page shows the payment QR, which you can download as a printable PNG.
    It also shows the webhook URL. Paste that URL once into the Pay Link in LNbits.
-2. **Your device**: Wi-Fi name and password, output pin, and how many seconds to switch on.
+2. **Your device**: Wi-Fi name and password.
 3. **Connect & set up ESP32**: one button does everything:
    - connects over USB,
    - installs or updates the firmware,
@@ -70,7 +73,8 @@ No LNbits keys are needed. The Wi-Fi password goes only to their ESP32 over USB.
 | `channel` | secret websocket channel that the Pay Link webhook posts `paid` to (Lightning Address mode) |
 | `inkey`, `link` | older mode: invoice/read key, optionally limited to one Pay Link id |
 | `address` | the Lightning Address, for display only |
-| `pin`, `activeLow` | output GPIO |
+| `outputs` | list of choices: `{key, pin, onMs, addr}`, where `key` is the Pay Link username |
+| `pin`, `activeLow` | single-output mode GPIO; `activeLow` applies to all outputs |
 | `onMs`, `perUnit`, `minSats`, `maxMs` | run time, “pay more = run longer” (per `minSats`), upper limit |
 | `memo` | optional memo text filter |
 
