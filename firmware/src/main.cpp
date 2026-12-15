@@ -31,7 +31,7 @@
 
 #define FW_NAME "Sabaidee Switch"
 #ifndef FW_VERSION
-#define FW_VERSION "v1.2.0"
+#define FW_VERSION "v1.2.1"
 #endif
 
 #define CONFIG_FILE "/switch.json"
@@ -386,6 +386,38 @@ void onWsEvent(WStype_t type, uint8_t *payload, size_t length) {
   }
 }
 
+// ---------------------------------------------------------------- wifi help
+
+volatile uint8_t wifiReason = 0;  // last disconnect reason from the Wi-Fi driver
+bool wifiSeen = true;             // was the network visible in the scan?
+
+String wifiProblem() {
+  if (!wifiSeen || wifiReason == 201)
+    return "network not found - the ESP32 only sees 2.4 GHz Wi-Fi. Phone hotspot? Switch it to 2.4 GHz";
+  if (wifiReason == 15 || wifiReason == 202 || wifiReason == 204 || wifiReason == 2 || wifiReason == 205)
+    return "wrong password, or the network uses WPA3 only (use WPA2)";
+  if (wifiReason)
+    return "network refused the connection (code " + String(wifiReason) + ")";
+  return "no answer from the network - move closer or restart the router/hotspot";
+}
+
+void scanForNetwork() {
+  Serial.println("[wifi] scanning...");
+  int n = WiFi.scanNetworks();
+  wifiSeen = false;
+  String nearby;
+  for (int i = 0; i < n; i++) {
+    if (WiFi.SSID(i) == cfg.ssid) {
+      wifiSeen = true;
+      Serial.println("[wifi] found \"" + cfg.ssid + "\", signal " + String(WiFi.RSSI(i)) + " dBm");
+    }
+    if (i < 8) nearby += (nearby.length() ? ", " : "") + WiFi.SSID(i);
+  }
+  if (!wifiSeen)
+    Serial.println("[wifi] \"" + cfg.ssid + "\" not visible. Networks the ESP32 can see: " + (nearby.length() ? nearby : String("none")));
+  WiFi.scanDelete();
+}
+
 // ---------------------------------------------------------------- main
 
 void setup() {
@@ -406,6 +438,10 @@ void setup() {
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
+  WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+    if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) wifiReason = info.wifi_sta_disconnected.reason;
+  });
+  scanForNetwork();
   WiFi.begin(cfg.ssid.c_str(), cfg.password.c_str());
   Serial.print("[wifi] connecting to " + cfg.ssid);
   uint32_t start = millis();
@@ -417,7 +453,7 @@ void setup() {
   if (WiFi.status() == WL_CONNECTED)
     Serial.println("[wifi] connected, ip " + WiFi.localIP().toString());
   else
-    Serial.println("[wifi] not connected yet, will keep trying");
+    Serial.println("[wifi] not connected: " + wifiProblem() + " (will keep trying)");
 
   String path = "/api/v1/ws/" + (cfg.channel.length() ? cfg.channel : cfg.inkey);
   Serial.println("[ws] " + String(cfg.ssl ? "wss://" : "ws://") + cfg.host + ":" +
@@ -432,7 +468,14 @@ void setup() {
 }
 
 void loop() {
-  webSocket.loop();
+  // only talk to LNbits when Wi-Fi is up (avoids DNS error spam)
+  static bool wasUp = true;
+  bool up = WiFi.status() == WL_CONNECTED;
+  if (up) webSocket.loop();
+  if (up != wasUp) {
+    Serial.println(up ? "[wifi] connected, ip " + WiFi.localIP().toString() : "[wifi] lost connection: " + wifiProblem());
+    wasUp = up;
+  }
 
   if (outputOn && (int32_t)(millis() - outputOffAt) >= 0) setOutput(false);
 

@@ -8,7 +8,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const PINS = [
   [13, "recommended"], [25, ""], [26, ""], [27, ""], [32, ""], [33, ""],
   [4, ""], [5, ""], [14, ""], [16, ""], [17, ""], [18, ""], [19, ""], [21, ""],
-  [22, ""], [23, ""], [2, "on-board LED"], [12, "may block boot"], [15, "may block boot"],
+  [22, ""], [23, ""], [2, "on-board LED"],
 ];
 const PREFS_KEY = "sabaideeSwitch.prefs.v2";
 const REMEMBER = ["lnaddr", "ssid", "pin", "onSec", "maxSec", "activeLow"];
@@ -540,12 +540,16 @@ async function setup() {
 
     current = "online";
     stepState("online", "run", "joining Wi-Fi");
-    const wifiFail = link.waitFor((l) => l.startsWith("[wifi] not connected"), 40000).then(() => "wifi").catch(() => null);
+    let wifiWhy = "";
+    link.waitFor((l) => l.startsWith("[wifi] \"") && l.includes("not visible"), 40000).then((l) => (wifiWhy = l.replace("[wifi] ", ""))).catch(() => {});
+    const wifiFail = link.waitFor((l) => l.startsWith("[wifi] not connected"), 40000)
+      .then((l) => { wifiWhy = l.replace("[wifi] not connected: ", "").replace(" (will keep trying)", "") + (wifiWhy ? ". " + wifiWhy : ""); return "wifi"; })
+      .catch(() => null);
     const wsOk = link.waitFor((l) => l.startsWith("[ws] connected"), 40000).then(() => "ok").catch(() => null);
     link.waitFor((l) => l.startsWith("[wifi] connected"), 40000).then(() => stepState("online", "run", "Wi-Fi OK, connecting to LNbits")).catch(() => {});
     await link.write("/reboot\n");
     const first = await Promise.race([wsOk, wifiFail]);
-    if (first === "wifi") throw new Error("The ESP32 could not join the Wi-Fi. Check the name and password (2.4 GHz only) and press the button again.");
+    if (first === "wifi") throw new Error(`Could not join Wi-Fi “${cfg.ssid}”: ${wifiWhy || "check the name and password"}. Fix it and press the button again.`);
     if (first !== "ok") throw new Error("The ESP32 joined Wi-Fi but could not reach LNbits. Check the server name and that the ESP32’s Wi-Fi has internet.");
     stepState("online", "done", "listening for payments");
     $("doneBox").classList.add("show");
@@ -641,6 +645,7 @@ function init() {
     sel.appendChild(o);
   }
   loadPrefs();
+  if (!$("pin").value) $("pin").value = "13"; // a saved pin that is no longer offered
 
   if (!("serial" in navigator)) $("browserNotice").classList.add("show");
   else {
