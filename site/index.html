@@ -65,7 +65,12 @@
   .noport li { margin-bottom: 6px; }
   .noport ul { margin: 6px 0 0; padding-left: 18px; }
   @media (max-width: 640px) { .noport { margin-left: 0; } }
-  body.mode-soundbox .only-switch, body:not(.mode-soundbox) .only-sound { display: none !important; }
+  body:not(.mode-switch) .only-switch, body:not(.mode-soundbox) .only-sound,
+  body:not(.mode-lnpos) .only-lnpos, body.mode-lnpos .not-lnpos { display: none !important; }
+  .lnpos-hint { display: none; margin-top: 14px; padding: 14px 16px; border-radius: 12px; border: 2px solid var(--accent); background: rgba(242,169,0,.10); }
+  .lnpos-hint.show { display: block; }
+  .lnpos-hint ol { margin: 6px 0 0; padding-left: 20px; }
+  textarea { width: 100%; font: 13px ui-monospace, monospace; padding: 9px 11px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); resize: vertical; }
   .modes { display: flex; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
   .modes .mode { background: var(--card); color: var(--ink); border: 1px solid var(--line); font-size: 16px; padding: 10px 16px; }
   .modes .mode small { display: block; font-weight: 400; color: var(--muted); font-size: 12.5px; }
@@ -101,24 +106,28 @@
   <header>
     <h1>Sabaidee <span id="modeTitle">Switch</span></h1>
     <p class="only-switch">Turn anything on with Bitcoin Lightning. Someone pays your Lightning Address, and your ESP32 switches on a light, a motor, a bubble machine, a relay… Everything happens here in the browser – nothing to download.</p>
+    <p class="only-lnpos">A Lightning point of sale and ATM on a LilyGO T-Display with keypad, using the official LNbits <b>LNPoS</b> firmware. Type an amount, show a QR, get paid – or pay out sats for cash. Everything happens here in the browser – nothing to download.</p>
     <p class="only-sound">A Lightning payment soundbox. Someone pays your Lightning Address, and your ESP32 says the amount out loud in Lao: “ໄດ້ຮັບ ສອງພັນຫ້າຮ້ອຍ ແຊັດ”. Everything happens here in the browser – nothing to download.</p>
     <div class="modes" role="tablist">
       <button type="button" class="mode on" data-mode="switch" role="tab">⚡ Switch <small>turn something on</small></button>
       <button type="button" class="mode" data-mode="soundbox" role="tab">🔊 Soundbox <small>say the amount</small></button>
+      <button type="button" class="mode" data-mode="lnpos" role="tab">🧾 LNPoS / ATM <small>point of sale &amp; ATM</small></button>
     </div>
-    <div class="need"><span>ESP32 board + USB cable</span><span class="only-switch">Relay module</span><span class="only-sound">MAX98357A + speaker</span><span>Lightning Address from LNbits Pay Links</span><span>Chrome or Edge on a computer</span></div>
+    <div class="need"><span>ESP32 board + USB cable</span><span class="only-switch">Relay module</span><span class="only-sound">MAX98357A + speaker</span><span class="only-lnpos">LilyGO T-Display + keypad (LNPoS kit)</span><span class="not-lnpos">Lightning Address from LNbits Pay Links</span><span class="only-lnpos">LNbits wallet</span><span>Chrome or Edge on a computer</span></div>
     <div class="notice" id="browserNotice">This page needs <b>Chrome or Edge on a computer</b> to talk to the ESP32 over USB. Safari, Firefox, Brave (by default) and phones can’t.</div>
   </header>
 
   <section class="step">
-    <h2><span class="num">1</span> Your Lightning Address</h2>
-    <p class="hint">Use a Lightning Address from an LNbits <b>Pay Link</b> (Pay Links extension → create a link with a username), plus the <b>Invoice/read key</b> of the same wallet (wallet → <b>Node URL, API keys</b>). That key can receive and read, but never spend.</p>
+    <h2><span class="num">1</span> <span class="not-lnpos">Your Lightning Address</span><span class="only-lnpos">Your LNbits wallet <small style="font-weight:400;color:var(--muted)">(for Online PoS)</small></span></h2>
+    <p class="hint only-lnpos">For <b>Online PoS</b> the LNPoS creates invoices in your wallet. Enter your LNbits server and the wallet’s <b>Invoice/read key</b> (wallet → <b>Node URL, API keys</b>). Skip this step if you only want Offline PoS or ATM.</p>
+    <p class="hint not-lnpos">Use a Lightning Address from an LNbits <b>Pay Link</b> (Pay Links extension → create a link with a username), plus the <b>Invoice/read key</b> of the same wallet (wallet → <b>Node URL, API keys</b>). That key can receive and read, but never spend.</p>
     <div class="grid">
-      <div><label for="lnaddr">Lightning Address</label><input id="lnaddr" placeholder="e.g. bubbles@your-lnbits.com" autocomplete="off" spellcheck="false" inputmode="email"></div>
+      <div class="only-lnpos"><label for="lnserver">LNbits server</label><input id="lnserver" placeholder="e.g. lnbits.de" autocomplete="off" spellcheck="false"></div>
+      <div class="not-lnpos"><label for="lnaddr">Lightning Address</label><input id="lnaddr" placeholder="e.g. bubbles@your-lnbits.com" autocomplete="off" spellcheck="false" inputmode="email"></div>
       <div><label for="inkey">Invoice/read key</label><input id="inkey" placeholder="32-character key" autocomplete="off" spellcheck="false"></div>
       <div class="full row"><button type="button" id="btnAddr">Check</button><span class="status" id="addrStatus"></span></div>
     </div>
-    <div class="paylink" id="linkCard">
+    <div class="paylink not-lnpos" id="linkCard">
       <img id="linkQr" alt="Lightning Address QR code">
       <div>
         <div class="t" id="linkTitle"></div>
@@ -138,7 +147,19 @@
       <div class="only-switch"><label for="onSec">Switch on for <small>seconds</small></label><input id="onSec" type="number" min="0.1" step="0.1" value="5"></div>
       <div class="only-sound"><label for="volume">Volume <small id="volumeVal">80%</small></label><input id="volume" type="range" min="10" max="100" step="5" value="80"></div>
     </div>
-    <div class="wiring">
+    <div class="grid only-lnpos" style="margin-top:14px">
+      <div><label for="lncurrency">Currency for Online PoS</label>
+        <select id="lncurrency">
+          <option value="LAK">LAK – Lao kip</option><option value="THB">THB – Thai baht</option><option value="USD">USD – US dollar</option>
+          <option value="EUR">EUR – Euro</option><option value="GBP">GBP – British pound</option><option value="CNY">CNY – Chinese yuan</option>
+          <option value="VND">VND – Vietnamese dong</option><option value="JPY">JPY – Japanese yen</option>
+        </select></div>
+      <div><label for="secpin">Security PIN <small>4–6 digits – opens Settings and the ATM</small></label><input id="secpin" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="e.g. 4821"></div>
+      <div class="full"><label for="offlinepos">Offline PoS string <small>optional – from the LNbits <b>LNPoS</b> extension</small></label><textarea id="offlinepos" rows="2" spellcheck="false" placeholder="https://your-lnbits/lnpos/api/v1/lnurl/…,secret,LAK"></textarea></div>
+      <div class="full"><label for="offlineatm">ATM string <small>optional – from the LNbits <b>FOSSA</b> extension</small></label><textarea id="offlineatm" rows="2" spellcheck="false" placeholder="https://your-lnbits/fossa/api/v1/lnurl/…,secret,LAK"></textarea></div>
+      <p class="muted full" style="margin:0">Which modes appear on the LNPoS depends on what you fill in: <b>Online PoS</b> = step 1 + Wi-Fi · <b>Offline PoS</b> = LNPoS string (works without Wi-Fi) · <b>ATM</b> = FOSSA string (pays out sats for cash, needs the PIN) · <b>OnChain</b> = xPub under Advanced.</p>
+    </div>
+    <div class="wiring not-lnpos">
       <b>How to connect the ESP32</b>
       <div class="wpane only-sound">
 <svg class="wire-svg" viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring: ESP32 to a MAX98357A amplifier and speaker">
@@ -261,13 +282,15 @@
         <div class="only-switch"><label class="check"><input type="checkbox" id="activeLow"> Relay module is “active LOW”</label></div>
         <div class="only-switch"><label class="check"><input type="checkbox" id="perUnit"> Pay more = run longer</label></div>
         <div class="only-switch"><label for="maxSec">Longest run <small>seconds</small></label><input id="maxSec" type="number" min="1" value="60"></div>
-        <div><label class="check"><input type="checkbox" id="forceFlash"> Always reinstall firmware</label></div>
+        <div class="not-lnpos"><label class="check"><input type="checkbox" id="forceFlash"> Always reinstall firmware</label></div>
+        <div class="only-lnpos full"><label for="xpub">OnChain xPub <small>optional – a new address for every payment</small></label><input id="xpub" spellcheck="false" autocomplete="off" placeholder="xpub… / zpub…"></div>
+        <div class="only-lnpos"><label for="mempool">Mempool server <small>for the OnChain check link</small></label><input id="mempool" value="https://mempool.space" spellcheck="false"></div>
       </div>
     </details>
   </section>
 
   <section class="step">
-    <h2><span class="num">3</span> Set up the ESP32</h2>
+    <h2><span class="num">3</span> Set up the&nbsp;<span class="not-lnpos">ESP32</span><span class="only-lnpos">LNPoS</span></h2>
     <p class="hint">Plug the ESP32 into this computer and press the button. Pick the USB port when asked (often “CP210x” or “USB-SERIAL CH340”).</p>
     <details class="noport">
       <summary>No port showing in the list?</summary>
@@ -286,10 +309,26 @@
       </ol>
     </details>
     <div class="row">
-      <button class="big" id="btnSetup">Connect &amp; set up ESP32</button>
+      <button class="big" id="btnSetup">Connect &amp; set up <span class="not-lnpos">ESP32</span><span class="only-lnpos">LNPoS</span></button>
       <span class="status" id="fwInfo"></span>
     </div>
-    <ul class="steps" id="steps">
+    <div class="row only-lnpos" style="margin-top:10px"><label class="check"><input type="checkbox" id="lnposFlash" checked> Install the LNPoS firmware first (untick if it already runs LNPoS and you only change settings)</label></div>
+    <ul class="steps only-lnpos" id="stepsLnpos">
+      <li data-s="lconnect">Connect to the LNPoS</li>
+      <li data-s="lflash">Install LNPoS firmware</li>
+      <li data-s="lusb">Open “USB Config” on the LNPoS</li>
+      <li data-s="lsave">Save your settings</li>
+    </ul>
+    <div class="lnpos-hint" id="lnposHint">
+      <b>Now on the LNPoS keypad:</b>
+      <ol>
+        <li>Go to <b>Settings</b> (on a new device it opens by itself).</li>
+        <li>Type your current <b>PIN</b> if it asks (a new device has none).</li>
+        <li>When it shows <b>“HOLD 1 FOR USB”</b>, press <b>1</b> straight away (it only waits 2 seconds). The screen then says <b>USB Config</b>.</li>
+      </ol>
+      <p class="muted" style="margin:8px 0 0">This page continues by itself as soon as the LNPoS is ready.</p>
+    </div>
+    <ul class="steps not-lnpos" id="steps">
       <li data-s="connect">Connect to the ESP32</li>
       <li data-s="flash">Install firmware</li>
       <li data-s="save">Save your settings</li>
@@ -297,14 +336,14 @@
     </ul>
     <progress id="flashProgress" max="100" value="0"></progress>
     <div class="done-box" id="doneBox">
-      <b>Ready!</b> <span class="only-switch">Pay your Lightning Address – the device switches on.</span><span class="only-sound">You will hear “ພ້ອມຮັບເງິນແລ້ວ”. Pay your Lightning Address – the soundbox says the amount.</span> The ESP32 can now be unplugged from the computer and powered by any USB charger.
-      <div class="row" style="margin-top:12px"><button id="btnAnother">Set up another ESP32</button></div>
+      <b>Ready!</b> <span class="only-switch">Pay your Lightning Address – the device switches on.</span><span class="only-sound">You will hear “ພ້ອມຮັບເງິນແລ້ວ”. Pay your Lightning Address – the soundbox says the amount.</span><span class="not-lnpos"> The ESP32 can now be unplugged from the computer and powered by any USB charger.</span><span class="only-lnpos">The LNPoS restarts with your settings. Pick a mode from its menu. Settings and the ATM are opened with your PIN.</span>
+      <div class="row" style="margin-top:12px"><button id="btnAnother">Set up another <span class="not-lnpos">ESP32</span><span class="only-lnpos">LNPoS</span></button></div>
     </div>
     <details class="adv">
       <summary>Tools and log</summary>
       <div class="row" style="margin-top:12px">
-        <button type="button" class="ghost" id="btnTest"><span class="only-switch">Test output now</span><span class="only-sound">Test sound (says 2,500 sats)</span></button>
-        <button type="button" class="ghost" id="btnRead">Read settings from ESP32</button>
+        <button type="button" class="ghost not-lnpos" id="btnTest"><span class="only-switch">Test output now</span><span class="only-sound">Test sound (says 2,500 sats)</span></button>
+        <button type="button" class="ghost not-lnpos" id="btnRead">Read settings from ESP32</button>
         <button type="button" class="ghost" id="btnDisconnect">Disconnect</button>
         <span class="status" id="toolStatus"></span>
       </div>

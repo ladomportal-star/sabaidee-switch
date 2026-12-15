@@ -11,22 +11,33 @@ const PINS = [
   [22, ""], [23, ""], [2, "on-board LED"],
 ];
 const PREFS_KEY = "sabaideeSwitch.prefs.v2";
-const REMEMBER = ["lnaddr", "ssid", "pin", "onSec", "maxSec", "activeLow", "perUnit", "volume"];
+const REMEMBER = ["lnaddr", "ssid", "pin", "onSec", "maxSec", "activeLow", "perUnit", "volume", "lnserver", "lncurrency", "mempool"];
 const MODE_KEY = PREFS_KEY + ".mode";
 let mode = "switch"; // "switch" or "soundbox"
 const FW_NAMES = { switch: "Sabaidee Switch", soundbox: "Sabaidee Soundbox" };
 
 function setMode(m) {
-  mode = m === "soundbox" ? "soundbox" : "switch";
-  document.body.classList.toggle("mode-soundbox", mode === "soundbox");
+  mode = ["soundbox", "lnpos"].includes(m) ? m : "switch";
+  for (const x of ["switch", "soundbox", "lnpos"]) document.body.classList.toggle("mode-" + x, mode === x);
   for (const b of document.querySelectorAll(".modes .mode")) b.classList.toggle("on", b.dataset.mode === mode);
-  $("modeTitle").textContent = mode === "soundbox" ? "Soundbox" : "Switch";
-  document.title = mode === "soundbox"
-    ? "Sabaidee Soundbox – say Lightning payments out loud"
-    : "Sabaidee Switch – turn anything on with Bitcoin Lightning";
+  $("modeTitle").textContent = { switch: "Switch", soundbox: "Soundbox", lnpos: "LNPoS" }[mode];
+  document.title = {
+    switch: "Sabaidee Switch – turn anything on with Bitcoin Lightning",
+    soundbox: "Sabaidee Soundbox – say Lightning payments out loud",
+    lnpos: "Sabaidee LNPoS – Lightning point of sale and ATM",
+  }[mode];
+  setStatus("addrStatus", "");
   try { localStorage.setItem(MODE_KEY, mode); } catch {}
   if (location.hash !== "#" + mode) history.replaceState(null, "", "#" + mode);
-  if (manifest) setStatus("fwInfo", "Firmware " + manifest.version);
+  showFwInfo();
+}
+
+function showFwInfo() {
+  if (!manifest) return;
+  if (mode === "lnpos") {
+    const b = manifest.builds.find((x) => x.variant === "lnpos");
+    setStatus("fwInfo", b ? "Official " + (b.version || "LNPoS") : "LNPoS firmware not published yet", b ? "" : "bad");
+  } else setStatus("fwInfo", "Firmware " + manifest.version);
 }
 
 let port = null;
@@ -52,7 +63,7 @@ function setStatus(id, text, kind = "") {
   el.className = "status" + (kind ? " " + kind : "");
 }
 function stepState(name, state, note = "") {
-  const li = document.querySelector(`#steps li[data-s="${name}"]`);
+  const li = document.querySelector(`.steps li[data-s="${name}"]`);
   li.className = state;
   const base = li.dataset.label || (li.dataset.label = li.textContent);
   li.innerHTML = "";
@@ -417,7 +428,7 @@ async function loadManifest() {
     const res = await fetch("firmware/manifest.json", { cache: "no-store" });
     if (!res.ok) throw new Error(res.status);
     manifest = await res.json();
-    setStatus("fwInfo", "Firmware " + manifest.version);
+    showFwInfo();
   } catch {
     manifest = null;
     setStatus("fwInfo", "Firmware not published yet", "bad");
@@ -490,6 +501,7 @@ async function flashFirmware() {
 // ------------------------------------------------------------------ the one-button setup
 
 async function setup() {
+  if (mode === "lnpos") return setupLnpos();
   resetSteps();
   setStatus("fwInfo", manifest ? "Firmware " + manifest.version : "");
   const cfg = buildConfig(); // check the form before touching the board
@@ -569,6 +581,169 @@ async function another() {
   await closeLink();
   port = null;
   await setup();
+}
+
+// ------------------------------------------------------------------ LNPoS / ATM (official LNbits LNPoS firmware)
+
+let walletInfo = null; // {base, key, name} for Online PoS
+
+function lnbitsOrigin(v) {
+  let h = v.trim();
+  if (!h) return "";
+  if (!/^https?:\/\//i.test(h)) h = "https://" + h;
+  try {
+    const u = new URL(h);
+    return u.origin + u.pathname.replace(/\/+$/, "");
+  } catch {
+    return "";
+  }
+}
+
+async function checkWallet() {
+  walletInfo = null;
+  const base = lnbitsOrigin($("lnserver").value);
+  if (!base) throw new Error("Enter your LNbits server, e.g. lnbits.de");
+  if (!base.startsWith("https://")) throw new Error("The LNPoS needs an https:// LNbits server.");
+  const key = $("inkey").value.trim();
+  if (!/^[0-9a-f]{32}$/i.test(key)) throw new Error("Paste the wallet’s Invoice/read key (32 characters).");
+  setStatus("addrStatus", "Checking…");
+  const wallet = await lnbitsGet(base, "/api/v1/wallet", key);
+  if (wallet.id) throw new Error("That is an ADMIN key – it can spend your sats. Use the Invoice/read key instead.");
+  walletInfo = { base, key, name: wallet.name };
+  setStatus("addrStatus", `OK – wallet “${wallet.name}” on ${new URL(base).host}`, "ok");
+}
+
+const DECIMALS = { LAK: 0, VND: 0, JPY: 0 };
+
+function checkLnurlString(id, label, ext) {
+  const v = $(id).value.trim().replace(/\s+/g, "");
+  if (!v) return "";
+  const parts = v.split(",");
+  if (parts.length < 3 || !/^https:\/\//i.test(parts[0]) || !parts[1]) {
+    throw new Error(`Step 2: the ${label} string doesn’t look right. Copy the whole string from the LNbits ${ext} extension (link,secret,currency).`);
+  }
+  return v;
+}
+
+function buildLnposElements() {
+  const pin = $("secpin").value.trim();
+  if (!/^\d{4,6}$/.test(pin)) throw new Error("Step 2: choose a Security PIN of 4–6 digits. You need it to open Settings and the ATM.");
+  const keyTyped = $("inkey").value.trim() || $("lnserver").value.trim();
+  if (keyTyped && !walletInfo) throw new Error("Step 1: press “Check” to confirm the LNbits server and key (or clear both fields if you don’t want Online PoS).");
+  $("ssid").value = $("ssid").value.trim();
+  if (walletInfo && !$("ssid").value) throw new Error("Step 2: Online PoS needs Wi-Fi – enter the Wi-Fi name.");
+  const offlinePoS = checkLnurlString("offlinepos", "Offline PoS", "LNPoS");
+  const offlineATM = checkLnurlString("offlineatm", "ATM", "FOSSA");
+  const xpub = $("xpub").value.trim();
+  if (!walletInfo && !offlinePoS && !offlineATM && !xpub) {
+    throw new Error("Nothing to set up yet: fill in step 1 (Online PoS), an Offline PoS string, an ATM string, or an xPub.");
+  }
+  const cur = $("lncurrency").value;
+  // same names and order as the official LNPoS installer (config.js)
+  return [
+    { name: "config_offlinepos", value: offlinePoS },
+    { name: "config_offlineatm", value: offlineATM },
+    { name: "config_masterkey", value: xpub },
+    { name: "config_mempool", value: $("mempool").value.trim() || "https://mempool.space" },
+    { name: "config_lncurrency", value: cur },
+    { name: "config_server", value: walletInfo ? walletInfo.base : "" },
+    { name: "config_invoice", value: walletInfo ? walletInfo.key : "" },
+    { name: "config_wifi_ssid", value: walletInfo ? $("ssid").value : "" },
+    { name: "config_wifi_password", value: walletInfo ? $("password").value : "" },
+    { name: "config_securitypin", value: pin },
+    { name: "config_fiatdecimalplaces", value: String(DECIMALS[cur] ?? 2) },
+  ];
+}
+
+function lstep(name, state, note = "") { stepState(name, state, note); }
+
+// LNPoS answers file commands only while its screen shows "USB Config".
+async function waitForUsbConfig(maxMs) {
+  const start = Date.now();
+  while (Date.now() - start < maxMs) {
+    try {
+      await link.command("/file-read elements.json", (l) => l.trim() === "/file-done", 1500);
+      return true;
+    } catch {}
+  }
+  return false;
+}
+
+async function setupLnpos() {
+  for (const li of document.querySelectorAll("#stepsLnpos li")) stepState(li.dataset.s, "");
+  showFwInfo();
+  $("doneBox").classList.remove("show");
+  $("lnposHint").classList.remove("show");
+  const elements = buildLnposElements(); // check the form before touching the device
+  savePrefs();
+  let current = "lconnect";
+  try {
+    lstep("lconnect", "run");
+    if (!port) {
+      try {
+        port = await navigator.serial.requestPort();
+      } catch {
+        lstep("lconnect", "", "no port chosen");
+        return;
+      }
+      try {
+        await openLink();
+      } catch {
+        port = null;
+        throw new Error("Could not open the USB port. Close Arduino IDE or any serial monitor and try again.");
+      }
+    }
+    lstep("lconnect", "done");
+
+    current = "lflash";
+    if ($("lnposFlash").checked) {
+      const b = manifest?.builds.find((x) => x.variant === "lnpos");
+      if (!b) throw new Error("The LNPoS firmware is not published on this site yet.");
+      lstep("lflash", "run", "installing " + (b.version || "LNPoS"));
+      await flashFirmware();
+      lstep("lflash", "done", b.version || "LNPoS");
+    } else {
+      lstep("lflash", "done", "skipped");
+    }
+
+    current = "lusb";
+    lstep("lusb", "run", "waiting for you on the LNPoS keypad");
+    $("lnposHint").classList.add("show");
+    log("Waiting for the LNPoS: Settings → PIN → hold 1 for USB Config.", "me");
+    if (!(await waitForUsbConfig(5 * 60 * 1000))) {
+      throw new Error("The LNPoS did not open USB Config within 5 minutes. On the keypad: Settings → PIN → hold 1, then press the button again.");
+    }
+    $("lnposHint").classList.remove("show");
+    lstep("lusb", "done");
+
+    current = "lsave";
+    lstep("lsave", "run");
+    const isAck = (l) => l.startsWith("removeFile") || l.startsWith("appendToFile");
+    await link.command("/file-remove elements.json", isAck, 3000);
+    // one JSON element per line: LNPoS adds a newline after each append
+    const lines = ["[", ...elements.map((e, i) => JSON.stringify(e) + (i < elements.length - 1 ? "," : "")), "]"];
+    for (const line of lines) await link.command("/file-append elements.json " + line, isAck, 3000);
+    // read it back and compare
+    const got = [];
+    const collect = (l) => { if (l.startsWith("/file-read ")) got.push(l.slice(11)); return l.trim() === "/file-done"; };
+    await link.command("/file-read elements.json", collect, 4000);
+    let back = null;
+    try { back = JSON.parse(got.join("\n")); } catch {}
+    if (!back || JSON.stringify(back) !== JSON.stringify(elements)) {
+      throw new Error("The settings did not save correctly on the LNPoS. Press the button again (untick “Install the LNPoS firmware first”).");
+    }
+    await link.command("/config-done", (l) => l.trim() === "/config-done", 3000).catch(() => {});
+    await link.reset(); // restart with the new settings
+    lstep("lsave", "done", "LNPoS restarting");
+    $("doneBox").classList.add("show");
+    const modes = [walletInfo && "Online PoS", elements[0].value && "Offline PoS", elements[1].value && "ATM", elements[2].value && "OnChain"].filter(Boolean);
+    log("LNPoS set up with: " + modes.join(", ") + ".", "me");
+  } catch (e) {
+    $("lnposHint").classList.remove("show");
+    stepState(current, "fail", e.message);
+    e.shown = true;
+    throw e;
+  }
 }
 
 // ------------------------------------------------------------------ tools
@@ -658,7 +833,7 @@ function init() {
   }
   loadPrefs();
   let start = location.hash.replace("#", "");
-  if (start !== "soundbox" && start !== "switch") { try { start = localStorage.getItem(MODE_KEY) || "switch"; } catch { start = "switch"; } }
+  if (!["switch", "soundbox", "lnpos"].includes(start)) { try { start = localStorage.getItem(MODE_KEY) || "switch"; } catch { start = "switch"; } }
   setMode(start);
   for (const b of document.querySelectorAll(".modes .mode")) b.onclick = () => setMode(b.dataset.mode);
   window.addEventListener("hashchange", () => setMode(location.hash.replace("#", "")));
@@ -684,12 +859,13 @@ function init() {
   };
   $("pin").addEventListener("change", showPin);
   showPin();
-  $("btnAddr").onclick = () => task(checkAddress, "addrStatus");
+  $("btnAddr").onclick = () => task(mode === "lnpos" ? checkWallet : checkAddress, "addrStatus");
   for (const id of ["lnaddr", "inkey"]) {
     $(id).onkeydown = (e) => { if (e.key === "Enter") task(checkAddress, "addrStatus"); };
     $(id).oninput = () => {
       if (addrInfo) { addrInfo = null; $("linkCard").classList.remove("show"); setStatus("addrStatus", "Press “Check” again"); }
       // check by itself once both fields look complete (e.g. right after pasting the key)
+      if (mode === "lnpos") { walletInfo = null; return; }
       if (/^[0-9a-f]{32}$/i.test($("inkey").value.trim()) && /@.+\./.test($("lnaddr").value)) task(checkAddress, "addrStatus");
     };
   }

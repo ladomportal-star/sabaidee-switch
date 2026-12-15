@@ -94,6 +94,25 @@ The MAX98357A runs on 3.3 V or 5 V; on 5 V (V5) it plays louder.
   `python3 tools/make_voice.py firmware/voice/lo_keomany` turns them into `firmware/src/voice_lo.h` (16 kHz, about 350 KB).
 - **Several payments at once:** they are queued and announced one after another (up to 8).
 
+## LNPoS / ATM
+
+The **🧾 LNPoS / ATM** tab (`…/#lnpos`) installs and configures the official LNbits [LNPoS](https://github.com/lnbits/LNPoS) firmware (MIT).
+The GitHub build downloads release v1.0.0 unchanged and packages it as one image.
+Hardware: a LilyGO T-Display (ESP32) with the LilyGO keypad, i.e. the LNPoS kit.
+
+| Mode on the device | What the website needs |
+|---|---|
+| Online PoS | LNbits server + invoice/read key (step 1), Wi-Fi, currency (LAK by default) |
+| Offline PoS | the string from the LNbits **LNPoS** extension (no Wi-Fi needed) |
+| ATM | the string from the LNbits **FOSSA** extension, opened with the PIN |
+| OnChain | an xPub (Advanced) |
+
+Setup:
+1. **Connect & set up LNPoS** installs the firmware (optional). The page then asks you to open Settings on the keypad, enter the PIN, and press **1** within 2 seconds for **USB Config**.
+2. The page writes `elements.json` with the same names as the official installer. It reads the file back to check it, then restarts the LNPoS.
+
+The PIN (4–6 digits) protects Settings and the ATM.
+
 ## Wiring (relay module)
 
 ```
