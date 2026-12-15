@@ -148,12 +148,23 @@
       <div class="only-sound"><label for="volume">Volume <small id="volumeVal">80%</small></label><input id="volume" type="range" min="10" max="100" step="5" value="80"></div>
     </div>
     <div class="grid only-lnpos" style="margin-top:14px">
-      <div><label for="lncurrency">Currency for Online PoS</label>
+      <div><label for="lncurrency">Currency for Online PoS <small>(starting currency)</small></label>
         <select id="lncurrency">
           <option value="LAK">LAK – Lao kip</option><option value="THB">THB – Thai baht</option><option value="USD">USD – US dollar</option>
           <option value="EUR">EUR – Euro</option><option value="GBP">GBP – British pound</option><option value="CNY">CNY – Chinese yuan</option>
-          <option value="VND">VND – Vietnamese dong</option><option value="JPY">JPY – Japanese yen</option>
+          <option value="VND">VND – Vietnamese dong</option><option value="JPY">JPY – Japanese yen</option><option value="sat">sat – satoshis</option>
         </select></div>
+      <div class="full"><label>Currencies you can switch to on the device <small>– Settings → <b>3</b>, up to 4</small></label>
+        <div class="row" id="curList" style="gap:6px 16px">
+          <label class="check"><input type="checkbox" value="LAK" checked> LAK</label>
+          <label class="check"><input type="checkbox" value="THB"> THB</label>
+          <label class="check"><input type="checkbox" value="USD" checked> USD</label>
+          <label class="check"><input type="checkbox" value="EUR"> EUR</label>
+          <label class="check"><input type="checkbox" value="CNY"> CNY</label>
+          <label class="check"><input type="checkbox" value="VND"> VND</label>
+          <label class="check"><input type="checkbox" value="sat" checked> sat</label>
+        </div>
+      </div>
       <div><label for="secpin">Security PIN <small>4–6 digits – opens Settings and the ATM</small></label><input id="secpin" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="e.g. 4821"></div>
       <div class="full"><label for="offlinepos">Offline PoS string <small>optional – from the LNbits <b>LNPoS</b> extension</small></label><textarea id="offlinepos" rows="2" spellcheck="false" placeholder="https://your-lnbits/lnpos/api/v1/lnurl/…,secret,LAK"></textarea></div>
       <div class="full"><label for="offlineatm">ATM string <small>optional – from the LNbits <b>FOSSA</b> extension</small></label><textarea id="offlineatm" rows="2" spellcheck="false" placeholder="https://your-lnbits/fossa/api/v1/lnurl/…,secret,LAK"></textarea></div>

@@ -36,7 +36,7 @@
 #define FW_NAME "Sabaidee Switch"
 #endif
 #ifndef FW_VERSION
-#define FW_VERSION "v1.3.0"
+#define FW_VERSION "v1.4.0"
 #endif
 
 #define CONFIG_FILE "/switch.json"
@@ -467,6 +467,8 @@ void scanForNetwork() {
   WiFi.scanDelete();
 }
 
+#include "wifi_portal.h"
+
 // ---------------------------------------------------------------- main
 
 void setup() {
@@ -491,6 +493,7 @@ void setup() {
   if (cfg.pin != STATUS_LED) pinMode(STATUS_LED, OUTPUT);
 #endif
 
+  pinMode(BOOT_BUTTON, INPUT_PULLUP);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
@@ -508,7 +511,10 @@ void setup() {
   if (WiFi.status() == WL_CONNECTED)
     Serial.println("[wifi] connected, ip " + WiFi.localIP().toString());
   else
+  {
     Serial.println("[wifi] not connected: " + wifiProblem() + " (will keep trying)");
+    portalStart("saved Wi-Fi did not connect");
+  }
 
   String path = "/api/v1/ws/" + (cfg.channel.length() ? cfg.channel : cfg.inkey);
   Serial.println("[ws] " + String(cfg.ssl ? "wss://" : "ws://") + cfg.host + ":" +
@@ -523,6 +529,8 @@ void setup() {
 }
 
 void loop() {
+  portalService();  // Wi-Fi setup hotspot (BOOT 3 s, or Wi-Fi not working)
+
   // only talk to LNbits when Wi-Fi is up (avoids DNS error spam)
   static bool wasUp = true;
   bool up = WiFi.status() == WL_CONNECTED;
@@ -541,7 +549,8 @@ void loop() {
   // status LED: solid = listening, slow blink = not connected
   if (cfg.pin != STATUS_LED) {
 #endif
-    bool led = wsConnected ? true : ((millis() / 700) % 2 == 0);
+    // solid = ready, slow blink = not connected, fast blink = Wi-Fi setup hotspot open
+    bool led = portalOn ? ((millis() / 120) % 2 == 0) : wsConnected ? true : ((millis() / 700) % 2 == 0);
     digitalWrite(STATUS_LED, led);
   }
 

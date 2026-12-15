@@ -36,7 +36,7 @@ function showFwInfo() {
   if (!manifest) return;
   if (mode === "lnpos") {
     const b = manifest.builds.find((x) => x.variant === "lnpos");
-    setStatus("fwInfo", b ? "Official " + (b.version || "LNPoS") : "LNPoS firmware not published yet", b ? "" : "bad");
+    setStatus("fwInfo", b ? (b.version || "LNPoS") + " (official LNbits LNPoS + currency setting)" : "LNPoS firmware not published yet", b ? "" : "bad");
   } else setStatus("fwInfo", "Firmware " + manifest.version);
 }
 
@@ -613,7 +613,7 @@ async function checkWallet() {
   setStatus("addrStatus", `OK – wallet “${wallet.name}” on ${new URL(base).host}`, "ok");
 }
 
-const DECIMALS = { LAK: 0, VND: 0, JPY: 0 };
+const DECIMALS = { LAK: 0, VND: 0, JPY: 0, sat: 0 };
 
 function checkLnurlString(id, label, ext) {
   const v = $(id).value.trim().replace(/\s+/g, "");
@@ -639,6 +639,9 @@ function buildLnposElements() {
     throw new Error("Nothing to set up yet: fill in step 1 (Online PoS), an Offline PoS string, an ATM string, or an xPub.");
   }
   const cur = $("lncurrency").value;
+  const picked = [...document.querySelectorAll("#curList input:checked")].map((x) => x.value).filter((x) => x !== cur);
+  const currencies = [cur, ...picked];
+  if (currencies.length > 4) throw new Error(`Step 2: pick at most 4 currencies (you picked ${currencies.length}, including the starting currency ${cur}).`);
   // same names and order as the official LNPoS installer (config.js)
   return [
     { name: "config_offlinepos", value: offlinePoS },
@@ -652,6 +655,7 @@ function buildLnposElements() {
     { name: "config_wifi_password", value: walletInfo ? $("password").value : "" },
     { name: "config_securitypin", value: pin },
     { name: "config_fiatdecimalplaces", value: String(DECIMALS[cur] ?? 2) },
+    { name: "config_currencies", value: currencies.join(",") },
   ];
 }
 

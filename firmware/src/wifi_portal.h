@@ -1,0 +1,202 @@
+// Wi-Fi setup hotspot: change the Wi-Fi name/password from a phone, no computer needed.
+// Starts when the saved Wi-Fi does not work, when Wi-Fi is lost for 3 minutes,
+// or when the BOOT button is held for 3 seconds. The page never shows the LNbits key.
+#pragma once
+#include <Arduino.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <DNSServer.h>
+#include <LittleFS.h>
+#include <ArduinoJson.h>
+
+#define PORTAL_TIMEOUT_MS (10UL * 60UL * 1000UL)
+#define BOOT_BUTTON 0
+
+static WebServer portalServer(80);
+static DNSServer portalDns;
+static bool portalOn = false;
+static uint32_t portalStarted = 0;
+static uint32_t portalWifiOkSince = 0;
+static String portalNetworks;  // <option> list from the last scan
+static String portalSavedSsid;
+
+String portalApName() {
+  uint64_t mac = ESP.getEfuseMac();
+  char tail[5];
+  snprintf(tail, sizeof(tail), "%04X", (unsigned)((mac >> 32) & 0xFFFF));
+#ifdef SOUNDBOX
+  return String("Sabaidee-Soundbox-") + tail;
+#else
+  return String("Sabaidee-Switch-") + tail;
+#endif
+}
+
+static String htmlEscape(const String &in) {
+  String o;
+  for (size_t i = 0; i < in.length(); i++) {
+    char c = in[i];
+    if (c == '&') o += "&amp;";
+    else if (c == '<') o += "&lt;";
+    else if (c == '>') o += "&gt;";
+    else if (c == '"') o += "&quot;";
+    else o += c;
+  }
+  return o;
+}
+
+// Change only ssid/password in the saved settings. Returns "" or an error text.
+String portalSaveWifi(const String &ssidIn, const String &passwordIn, bool keepPassword) {
+  String ssid = ssidIn;
+  ssid.trim();
+  if (ssid.length() == 0) return "Please enter the Wi-Fi name";
+  if (ssid.length() > 32) return "Wi-Fi name is too long";
+  if (passwordIn.length() > 0 && passwordIn.length() < 8) return "A Wi-Fi password has at least 8 characters";
+  File f = LittleFS.open(CONFIG_FILE, "r");
+  if (!f) return "This device has no settings yet - set it up from the website first";
+  String text = f.readString();
+  f.close();
+  JsonDocument doc;
+  if (deserializeJson(doc, text)) return "Saved settings are damaged - set it up from the website again";
+  doc["ssid"] = ssid;
+  if (!keepPassword) doc["password"] = passwordIn;
+  String out;
+  serializeJson(doc, out);
+  Config check;
+  String err;
+  if (!parseConfig(out, check, err)) return err;
+  File w = LittleFS.open(CONFIG_FILE, "w");
+  if (!w) return "Could not save";
+  w.print(out);
+  w.close();
+  return "";
+}
+
+static void portalScan() {
+  int n = WiFi.scanNetworks();
+  portalNetworks = "";
+  for (int i = 0; i < n && i < 20; i++) {
+    String s = WiFi.SSID(i);
+    if (s.length() == 0 || portalNetworks.indexOf("value=\"" + htmlEscape(s) + "\"") >= 0) continue;
+    int bars = WiFi.RSSI(i) > -60 ? 3 : (WiFi.RSSI(i) > -75 ? 2 : 1);
+    portalNetworks += "<option value=\"" + htmlEscape(s) + "\">" + htmlEscape(s) + " " + String(bars == 3 ? "▂▄▆" : bars == 2 ? "▂▄" : "▂") + "</option>";
+  }
+  WiFi.scanDelete();
+}
+
+static const char PORTAL_HEAD[] PROGMEM = R"(<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Wi-Fi setup</title><style>
+body{font-family:system-ui,sans-serif;background:#faf8f5;color:#1d1b18;margin:0;padding:22px}main{max-width:420px;margin:auto}
+h1{font-size:22px;margin:0 0 4px}h1 span{color:#f2a900}p{color:#6b655c;margin:4px 0 16px}label{display:block;font-weight:600;margin:14px 0 4px}
+input,select{width:100%;box-sizing:border-box;font-size:17px;padding:11px;border:1px solid #d9d2c7;border-radius:10px;background:#fff}
+button{margin-top:18px;width:100%;font-size:18px;font-weight:700;padding:13px;border:0;border-radius:10px;background:#f2a900;color:#3a2a00}
+.ok{background:#e9f7ef;color:#14532d;padding:14px;border-radius:10px}.err{background:#fdecea;color:#7a1f16;padding:12px;border-radius:10px}
+.check{display:flex;gap:8px;align-items:center;font-weight:400}.check input{width:auto}small{color:#6b655c}</style></head><body><main>)";
+
+static void portalPage(const String &msg, bool error) {
+  String h = FPSTR(PORTAL_HEAD);
+  h += "<h1>Sabaidee <span>";
+#ifdef SOUNDBOX
+  h += "Soundbox";
+#else
+  h += "Switch";
+#endif
+  h += "</span></h1><p>Change the Wi-Fi · ປ່ຽນ Wi-Fi</p>";
+  if (msg.length()) h += "<div class=\"" + String(error ? "err" : "ok") + "\">" + htmlEscape(msg) + "</div>";
+  h += "<form method=\"post\" action=\"/save\">";
+  h += "<label for=\"pick\">Wi-Fi network · ເຄືອຂ່າຍ <small>(2.4 GHz)</small></label>";
+  h += "<select id=\"pick\" onchange=\"document.getElementById('ssid').value=this.value\"><option value=\"\">– choose –</option>" + portalNetworks + "</select>";
+  h += "<label for=\"ssid\">Wi-Fi name · ຊື່ Wi-Fi</label><input id=\"ssid\" name=\"ssid\" autocomplete=\"off\" autocapitalize=\"none\" value=\"" + htmlEscape(portalSavedSsid) + "\">";
+  h += "<label for=\"pw\">Password · ລະຫັດຜ່ານ</label><input id=\"pw\" name=\"password\" type=\"password\" autocomplete=\"off\">";
+  h += "<label class=\"check\"><input type=\"checkbox\" name=\"keep\" value=\"1\"> Keep the current password · ໃຊ້ລະຫັດເກົ່າ</label>";
+  h += "<button type=\"submit\">Save and restart · ບັນທຶກ</button></form>";
+  h += "<p style=\"margin-top:18px\"><small>Only the Wi-Fi is changed here. Your Lightning Address and key stay as they are.</small></p></main></body></html>";
+  portalServer.send(200, "text/html; charset=utf-8", h);
+}
+
+static void portalRedirect() {
+  portalServer.sendHeader("Location", "http://192.168.4.1/", true);
+  portalServer.send(302, "text/plain", "");
+}
+
+void portalStart(const char *why) {
+  if (portalOn) return;
+  Serial.println(String("[portal] starting (") + why + ")");
+  WiFi.mode(WIFI_AP_STA);  // keep trying the saved Wi-Fi in the background
+  portalScan();
+  portalSavedSsid = cfg.ssid;
+  String ap = portalApName();
+  WiFi.softAP(ap.c_str());
+  delay(100);
+  portalDns.start(53, "*", WiFi.softAPIP());
+  portalServer.on("/", HTTP_GET, []() { portalPage("", false); });
+  portalServer.on("/save", HTTP_POST, []() {
+    String err = portalSaveWifi(portalServer.arg("ssid"), portalServer.arg("password"), portalServer.hasArg("keep"));
+    if (err.length()) {
+      portalPage(err, true);
+      return;
+    }
+    portalPage("Saved! The device restarts and joins \"" + portalServer.arg("ssid") + "\". You can close this page.", false);
+    Serial.println("[portal] new Wi-Fi saved: " + portalServer.arg("ssid") + " - restarting");
+    delay(1500);
+    ESP.restart();
+  });
+  portalServer.onNotFound(portalRedirect);  // phones open the page by themselves
+  portalServer.begin();
+  portalOn = true;
+  portalStarted = millis();
+#ifdef SOUNDBOX
+  sbInit();
+  sbChime();
+  sbChime();  // two chimes = setup hotspot is open
+#endif
+  portalWifiOkSince = 0;
+  Serial.println("[portal] hotspot \"" + ap + "\" is open - join it with a phone, the setup page opens (or visit http://192.168.4.1)");
+}
+
+static void portalStop() {
+  portalServer.stop();
+  portalDns.stop();
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  portalOn = false;
+  Serial.println("[portal] Wi-Fi works again - hotspot closed");
+}
+
+// call every loop()
+void portalService() {
+  static uint32_t pressedAt = 0;
+  static uint32_t wifiDownSince = 0;
+  // BOOT button held 3 s
+  if (digitalRead(BOOT_BUTTON) == LOW) {
+    if (!pressedAt) pressedAt = millis();
+    else if (!portalOn && millis() - pressedAt > 3000) portalStart("BOOT button");
+  } else {
+    pressedAt = 0;
+  }
+  // Wi-Fi lost for 3 minutes
+  if (WiFi.status() == WL_CONNECTED) wifiDownSince = 0;
+  else if (!wifiDownSince) wifiDownSince = millis();
+  else if (!portalOn && millis() - wifiDownSince > 180000UL) portalStart("Wi-Fi lost for 3 minutes");
+
+  if (!portalOn) return;
+  portalDns.processNextRequest();
+  portalServer.handleClient();
+  // a phone joined: stop searching for the old Wi-Fi so the hotspot stays stable
+  static bool staPaused = false;
+  if (WiFi.softAPgetStationNum() > 0 && WiFi.status() != WL_CONNECTED && !staPaused) {
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false);
+    staPaused = true;
+    Serial.println("[portal] phone connected - paused searching for the old Wi-Fi");
+  }
+  // close when Wi-Fi works and nobody is on the hotspot for 30 s
+  if (WiFi.status() == WL_CONNECTED && WiFi.softAPgetStationNum() == 0) {
+    if (!portalWifiOkSince) portalWifiOkSince = millis();
+    else if (millis() - portalWifiOkSince > 30000UL) portalStop();
+  } else {
+    portalWifiOkSince = 0;
+  }
+  if (millis() - portalStarted > PORTAL_TIMEOUT_MS) {
+    Serial.println("[portal] no change in 10 minutes - restarting to try the Wi-Fi again");
+    ESP.restart();
+  }
+}
