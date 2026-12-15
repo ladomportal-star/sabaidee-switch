@@ -13,6 +13,8 @@ Changes (everything else stays official):
   * QR brightness (keys 1 / 4) is shown on the QR screen and remembered after restart.
   * ATM: with Wi-Fi the LNPoS checks LNbits every 3 s and shows WITHDRAWN + amount when the
     customer has taken the sats, then goes back to the amount screen by itself.
+  * ATM currency choice: with several FOSSA devices (one per currency) the ATM asks
+    "WITHDRAW IN" after the PIN (config_atm_list). Works offline.
   * Main menu: 0 = turn off (deep sleep, any key turns it on again).
   * Sleep/turn off wakes only on a real key press (rows held high, columns pulled down);
     the official wake pin floated, so moving the device turned it on.
@@ -774,6 +776,85 @@ bool atmIsClaimed(String url)
   return body.indexOf("already claimed") >= 0;
 }
 """
+
+
+# ---- ATM: choose the currency to withdraw
+# A FOSSA voucher has no currency of its own (LNbits uses the FOSSA device's currency), so each
+# currency is its own FOSSA device. config_atm_list = up to 4 ATM strings separated by ';'.
+# With 2+ strings, the ATM asks "WITHDRAW IN" after the PIN. Works offline.
+s = rep(s, """    else if (pinToShow == securityPin)
+    {
+      isATMMoneyNumber(true);""", """    else if (pinToShow == securityPin)
+    {
+      atmCurrencyPick();
+      isATMMoneyNumber(true);""")
+s = rep(s, "String currencyList = \"\";", "String currencyList = \"\";\nString atmList = \"\";  // Sabaidee: ATM strings, one per currency, ';'-separated")
+s += r"""
+
+// ---------------------------------------------------------------- Sabaidee: ATM currency choice
+int atmCount()
+{
+  int n = 0;
+  for (int i = 0; i < 4; i++)
+    if (getValue(atmList, ';', i).length() > 0)
+      n++;
+  return n;
+}
+
+void applyAtmString(String atm)
+{
+  baseURLATM = getValue(atm, ',', 0);
+  int apiPos = baseURLATM.indexOf("api");
+  baseUrlAtmPage = baseURLATM.substring(0, apiPos) + "atm?lightning=";
+  secretATM = getValue(atm, ',', 1);
+  currencyATM = getValue(atm, ',', 2);
+  fiatDecimalPlaces = currencyDecimals(currencyATM);
+}
+
+void atmCurrencyPick()
+{
+  int n = atmCount();
+  if (n < 2)
+    return;
+  int sel = 0;
+  for (int i = 0; i < n; i++)
+    if (getValue(getValue(atmList, ';', i), ',', 2) == currencyATM)
+      sel = i;
+  while (true)
+  {
+    tft.fillScreen(TFT_BLACK);
+    tft.setTextSize(2);
+    tft.setTextColor(TFT_ORANGE, TFT_BLACK);
+    tft.setCursor(0, 10);
+    tft.println("  WITHDRAW IN");
+    tft.setCursor(0, 40);
+    for (int i = 0; i < n; i++)
+    {
+      tft.setTextColor(i == sel ? TFT_GREEN : TFT_WHITE, TFT_BLACK);
+      tft.print(i == sel ? "-> " : "   ");
+      tft.println(getValue(getValue(atmList, ';', i), ',', 2));
+    }
+    tft.setCursor(0, 120);
+    tft.setTextColor(TFT_WHITE, TFT_BLACK);
+    tft.print(" *NEXT #SELECT");
+    char k = NO_KEY;
+    while (k != '*' && k != '#')
+    {
+      k = keypad.getKey();
+      delay(20);
+    }
+    timeOfLastInteraction = millis();
+    if (k == '#')
+    {
+      applyAtmString(getValue(atmList, ';', sel));
+      return;
+    }
+    sel = (sel + 1) % n;
+  }
+}
+"""
+c = rep(c, """      currencyList = getJsonValue(doc, "config_currencies");""", """      currencyList = getJsonValue(doc, "config_currencies");
+      atmList = getJsonValue(doc, "config_atm_list");""")
 
 ino.write_text(s)
 cfg.write_text(c)

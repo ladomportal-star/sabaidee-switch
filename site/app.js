@@ -250,10 +250,10 @@ function bech32(hrp, bytes) {
   return hrp + "1" + [...words, ...cs].map((d) => B32[d]).join("");
 }
 
-async function lnbitsGet(base, path, key) {
+async function lnbitsGet(base, path, key, timeoutMs = 15000) {
   let res;
   try {
-    res = await fetch(base + path, { headers: { "X-Api-Key": key } });
+    res = await fetch(base + path, { headers: { "X-Api-Key": key }, signal: AbortSignal.timeout(timeoutMs) });
   } catch {
     throw new Error(`Could not reach ${new URL(base).host}.`);
   }
@@ -626,7 +626,7 @@ async function findLnposDevices(base, key) {
   for (const k of kinds) {
     let list = [];
     try {
-      list = await lnbitsGet(base, k.path, key);
+      list = await lnbitsGet(base, k.path, key, 8000);
     } catch {
       list = [];
     }
@@ -637,6 +637,14 @@ async function findLnposDevices(base, key) {
       continue;
     }
     const strings = list.map((d) => `${base}${k.lnurl}${d.id},${d.key},${d.currency}`);
+    if (k.id === "offlineatm") {
+      // one ATM device per currency -> the LNPoS lets the customer choose (max 4)
+      const seen = new Set();
+      const pick = list.map((d, i) => [d, strings[i]]).filter(([d]) => !seen.has(d.currency) && seen.add(d.currency)).slice(0, 4);
+      box.value = pick.map((x) => x[1]).join("\n");
+      notes.push(`ATM: ${pick.map(([d]) => `“${d.title || d.id}” (${d.currency})`).join(", ")} ✓${pick.length > 1 ? " – the ATM will ask which currency" : ""}`);
+      continue;
+    }
     if (!box.value.trim() || !strings.includes(box.value.trim())) box.value = strings[0];
     const d = list[strings.indexOf(box.value.trim())] || list[0];
     notes.push(`${k.label}: “${d.title || d.id}” (${d.currency})${list.length > 1 ? ` – ${list.length} found, using this one` : ""} ✓`);
@@ -664,7 +672,18 @@ function buildLnposElements() {
   $("ssid").value = $("ssid").value.trim();
   if (walletInfo && !$("ssid").value) throw new Error("Step 2: Online PoS needs Wi-Fi – enter the Wi-Fi name.");
   const offlinePoS = checkLnurlString("offlinepos", "Offline PoS", "LNPoS");
-  const offlineATM = checkLnurlString("offlineatm", "ATM", "FOSSA");
+  const atmLines = $("offlineatm").value.split(/\n+/).map((l) => l.trim().replace(/\s+/g, "")).filter(Boolean);
+  if (atmLines.length > 4) throw new Error("Step 2: at most 4 ATM strings (one per currency).");
+  const atmCur = new Set();
+  for (const l of atmLines) {
+    const parts = l.split(",");
+    if (parts.length < 3 || !/^https:\/\//i.test(parts[0]) || !parts[1]) {
+      throw new Error("Step 2: an ATM string doesn’t look right. Copy the whole string from the LNbits FOSSA extension (link,secret,currency), one per line.");
+    }
+    if (atmCur.has(parts[2])) throw new Error(`Step 2: two ATM strings use ${parts[2]} – keep one per currency.`);
+    atmCur.add(parts[2]);
+  }
+  const offlineATM = atmLines[0] || "";
   const xpub = $("xpub").value.trim();
   if (!walletInfo && !offlinePoS && !offlineATM && !xpub) {
     throw new Error("Nothing to set up yet: fill in step 1 (Online PoS), an Offline PoS string, an ATM string, or an xPub.");
@@ -687,6 +706,7 @@ function buildLnposElements() {
     { name: "config_securitypin", value: pin },
     { name: "config_fiatdecimalplaces", value: String(DECIMALS[cur] ?? 2) },
     { name: "config_currencies", value: currencies.join(",") },
+    { name: "config_atm_list", value: atmLines.join(";") },
   ];
 }
 
