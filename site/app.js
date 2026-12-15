@@ -659,12 +659,6 @@ function init() {
   };
   $("pin").addEventListener("change", showPin);
   showPin();
-  for (const b of document.querySelectorAll(".wiring .tab")) {
-    b.onclick = () => {
-      for (const x of document.querySelectorAll(".wiring .tab")) x.classList.toggle("on", x === b);
-      for (const p of document.querySelectorAll(".wiring .wpane")) p.hidden = p.dataset.w !== b.dataset.w;
-    };
-  }
   $("btnAddr").onclick = () => task(checkAddress, "addrStatus");
   $("lnaddr").onkeydown = (e) => { if (e.key === "Enter") task(checkAddress, "addrStatus"); };
   $("webhook").onchange = () => {

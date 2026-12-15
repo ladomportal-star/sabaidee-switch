@@ -57,9 +57,6 @@
   .paylink.show { display: flex; }
   .hook { margin-top: 16px; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--accent); background: rgba(242,169,0,.08); font-size: 15px; }
   .wiring { margin-top: 18px; padding-top: 14px; border-top: 1px dashed var(--line); }
-  .wiring .tabs { display: flex; gap: 6px; }
-  .wiring .tab { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 6px 12px; font-size: 14px; }
-  .wiring .tab.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
   .wire-svg { width: 100%; height: auto; display: block; margin-top: 12px; border-radius: 12px; border: 1px solid var(--line); }
   .wiring p { margin: 8px 0 0; }
   .hook ol { margin: 8px 0 10px; padding-left: 20px; }
@@ -128,92 +125,12 @@
     <div class="grid">
       <div><label for="ssid">Wi-Fi name</label><input id="ssid" autocomplete="off"></div>
       <div><label for="password">Wi-Fi password</label><input id="password" type="password" autocomplete="off"></div>
-      <div><label for="pin">Output pin <small>(GPIO wired to your relay/MOSFET)</small></label><select id="pin"></select></div>
+      <div><label for="pin">Output pin <small>(GPIO wired to the relay’s IN)</small></label><select id="pin"></select></div>
       <div><label for="onSec">Switch on for <small>seconds</small></label><input id="onSec" type="number" min="0.1" step="0.1" value="5"></div>
     </div>
     <div class="wiring">
-      <div class="row" style="justify-content:space-between">
-        <b>How to connect the ESP32</b>
-        <div class="tabs" role="tablist">
-          <button type="button" class="tab on" data-w="mosfet" role="tab">Battery toy / motor</button>
-          <button type="button" class="tab" data-w="relay" role="tab">Relay module</button>
-        </div>
-      </div>
-      <div class="wpane" data-w="mosfet">
-<svg class="wire-svg" viewBox="0 0 760 370" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring: ESP32 to a battery toy motor through a MOSFET">
-  <style>
-    .wz-w{fill:none;stroke:#2b2b2b;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
-    .wz-wr{fill:none;stroke:#d6402b;stroke-width:3;stroke-linecap:round}
-    .wz-wg{fill:none;stroke:#2b2b2b;stroke-width:3}
-    .wz-sig{fill:none;stroke:#e0a100;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
-    .wz-t{font:600 14px system-ui,sans-serif;fill:#1d1b18}
-    .wz-s{font:400 12.5px system-ui,sans-serif;fill:#6b655c}
-    .wz-bt{font:700 18px system-ui,sans-serif;fill:#fff}
-    .wz-pl{font:600 12px ui-monospace,monospace;fill:#fff}
-  </style>
-  <rect width="760" height="370" rx="14" fill="#fff"/>
-  <!-- ESP32 -->
-  <rect x="24" y="56" width="168" height="236" rx="10" fill="#1f2a44"/>
-  <rect x="48" y="80" width="80" height="56" rx="4" fill="#c9ced8"/>
-  <text x="88" y="113" text-anchor="middle" style="font:700 13px system-ui;fill:#1f2a44">ESP32</text>
-  <rect x="86" y="282" width="44" height="20" rx="3" fill="#9aa3b2"/>
-  <text x="108" y="322" text-anchor="middle" class="wz-s">USB power</text>
-  <text x="178" y="144" text-anchor="end" class="wz-pl"><tspan class="gpio-label">GPIO 13</tspan></text>
-  <text x="178" y="244" text-anchor="end" class="wz-pl">GND</text>
-  <circle cx="192" cy="140" r="6" fill="#e0a100"/>
-  <circle cx="192" cy="240" r="6" fill="#bbb"/>
-  <!-- GPIO -> 220R -> gate -->
-  <path class="wz-sig" d="M198 140 H248"/>
-  <rect x="248" y="130" width="56" height="20" rx="4" fill="#e9d8b4" stroke="#8a6d2f" stroke-width="2"/>
-  <text x="276" y="122" text-anchor="middle" class="wz-s">220 Ω</text>
-  <path class="wz-sig" d="M304 140 H392"/>
-  <circle cx="350" cy="140" r="4.5" fill="#e0a100"/>
-  <!-- 100k gate to GND -->
-  <path class="wz-w" d="M350 140 V186"/>
-  <rect x="340" y="186" width="20" height="56" rx="4" fill="#e9d8b4" stroke="#8a6d2f" stroke-width="2"/>
-  <text x="368" y="219" class="wz-s">100 kΩ</text>
-  <path class="wz-w" d="M350 242 V318"/>
-  <!-- MOSFET -->
-  <rect x="392" y="104" width="96" height="104" rx="8" fill="#2b2b2b"/>
-  <text x="446" y="164" text-anchor="middle" class="wz-bt" style="font-size:14px">MOSFET</text>
-  <text x="400" y="145" class="wz-pl" style="fill:#e0a100">G</text>
-  <text x="448" y="122" class="wz-pl">D</text>
-  <text x="448" y="200" class="wz-pl">S</text>
-  <text x="500" y="196" class="wz-s">AO3400 or IRLZ44N</text>
-  <text x="500" y="212" class="wz-s">(logic-level N-MOSFET)</text>
-  <!-- Drain up to motor line -->
-  <path class="wz-w" d="M440 104 V48 H534"/>
-  <!-- motor -->
-  <circle cx="560" cy="48" r="26" fill="#f4efe6" stroke="#2b2b2b" stroke-width="3"/>
-  <text x="560" y="54" text-anchor="middle" style="font:700 18px system-ui;fill:#1d1b18">M</text>
-  <text x="500" y="98" text-anchor="middle" class="wz-t" style="font-size:13px">Toy motor</text>
-  <path class="wz-wr" d="M586 48 H690 V140"/>
-  <!-- diode across motor -->
-  <path class="wz-w" d="M512 48 V20 H546"/>
-  <path d="M546 10 L570 20 L546 30 Z" fill="#2b2b2b"/>
-  <rect x="570" y="9" width="4" height="22" fill="#2b2b2b"/>
-  <path class="wz-w" d="M574 20 H608 V48"/>
-  <text x="614" y="78" class="wz-s">diode 1N5819</text>
-  <text x="614" y="93" class="wz-s">stripe toward +</text>
-  <!-- battery -->
-  <rect x="664" y="140" width="52" height="96" rx="6" fill="#f3c54b" stroke="#8a6d2f" stroke-width="2"/>
-  <rect x="680" y="132" width="20" height="10" rx="2" fill="#8a6d2f"/>
-  <text x="690" y="170" text-anchor="middle" style="font:700 20px system-ui;fill:#7a1f16">+</text>
-  <text x="690" y="226" text-anchor="middle" style="font:700 22px system-ui;fill:#1d1b18">−</text>
-  <text x="690" y="198" text-anchor="middle" class="wz-s" style="fill:#3a2a00">3–6 V</text>
-  <text x="640" y="262" text-anchor="end" class="wz-t" style="font-size:13px">Toy battery</text>
-  <!-- source & battery minus to ground rail -->
-  <path class="wz-w" d="M440 208 V318"/>
-  <path class="wz-w" d="M690 236 V318"/>
-  <!-- ESP GND to rail -->
-  <path class="wz-wg" d="M198 240 H230 V318 H690"/>
-  <circle cx="350" cy="318" r="4.5" fill="#2b2b2b"/><circle cx="440" cy="318" r="4.5" fill="#2b2b2b"/>
-  <text x="460" y="344" text-anchor="middle" class="wz-t">Common GND: ESP32 GND ↔ battery −</text>
-</svg>
-
-        <p class="muted">For small battery toys, motors and LED strips (up to ~12 V). Parts: a logic-level N-MOSFET, a 220 Ω and a 100 kΩ resistor, and a diode across the motor. Never power the motor from the ESP32 pin itself.</p>
-      </div>
-      <div class="wpane" data-w="relay" hidden>
+      <b>How to connect the ESP32</b>
+      <div class="wpane" data-w="relay">
 <svg class="wire-svg" viewBox="0 0 760 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Wiring: ESP32 to a relay module that switches a device">
   <style>
     .wz-w{fill:none;stroke:#2b2b2b;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
@@ -317,8 +234,8 @@
     <p class="muted">Self-hosted LNbits at home? If the webhook doesn’t arrive, your server may block calls to its own address – ask your LNbits admin to allow it.</p>
   </details>
   <details class="help">
-    <summary>Wiring a motor, pump or toy</summary>
-    <p>A GPIO pin gives only 3.3 V and a few milliamps – never power a motor from it directly. Use a relay module, or a logic-level MOSFET (AO3400, IRLZ44N) between the pin and the device’s minus wire, with a flyback diode (1N5819) across the motor. Connect the ESP32 GND to the device’s battery minus. For mains (220 V) devices use a proper relay module and be careful.</p>
+    <summary>Wiring tips</summary>
+    <p>Use a relay module between the ESP32 and your device – a GPIO pin only gives 3.3 V and a few milliamps, so never connect a motor or lamp to it directly. Buy a relay module that works with a 3.3 V signal (most 5 V “1-channel relay modules” do). For 220 V mains, unplug the power while wiring and keep the wires well insulated.</p>
   </details>
   <details class="help">
     <summary>Several devices?</summary>

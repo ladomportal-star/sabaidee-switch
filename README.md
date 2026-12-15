@@ -74,15 +74,16 @@ No LNbits keys are needed. The Wi-Fi password goes only to their ESP32 over USB.
 | `onMs`, `perUnit`, `minSats`, `maxMs` | run time, “pay more = run longer” (per `minSats`), upper limit |
 | `memo` | optional memo text filter |
 
-## Wiring a bubble toy
-
-Never drive the motor from the GPIO pin directly. Use a logic-level N-MOSFET (AO3400, IRLZ44N) or a relay module:
+## Wiring (relay module)
 
 ```
-GPIO13 ──[220Ω]── MOSFET gate      (add 100k gate → GND)
-toy battery + ── motor + ; motor − ── MOSFET drain ; MOSFET source ── battery − ── ESP32 GND
-flyback diode (1N5819) across the motor, stripe to battery +
+ESP32 VIN/5V ── relay VCC
+ESP32 GND    ── relay GND
+ESP32 GPIO   ── relay IN
+device power + ── relay COM ; relay NO ── device + ; device − ── device power −
 ```
+
+If the device runs all the time and stops when someone pays, tick “active LOW” under Advanced.
 
 ## Serial protocol (115200 baud)
 
