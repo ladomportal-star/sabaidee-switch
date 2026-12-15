@@ -588,6 +588,7 @@ async function readSettings() {
   }
   $("ssid").value = c.ssid;
   $("pin").value = c.pin;
+  $("pin").dispatchEvent(new Event("change"));
   $("onSec").value = (c.onMs || 5000) / 1000;
   if (c.address) $("lnaddr").value = c.address;
   if (c.channel) {
@@ -653,6 +654,17 @@ function init() {
     });
   }
 
+  const showPin = () => {
+    for (const t of document.querySelectorAll(".gpio-label")) t.textContent = "GPIO " + $("pin").value;
+  };
+  $("pin").addEventListener("change", showPin);
+  showPin();
+  for (const b of document.querySelectorAll(".wiring .tab")) {
+    b.onclick = () => {
+      for (const x of document.querySelectorAll(".wiring .tab")) x.classList.toggle("on", x === b);
+      for (const p of document.querySelectorAll(".wiring .wpane")) p.hidden = p.dataset.w !== b.dataset.w;
+    };
+  }
   $("btnAddr").onclick = () => task(checkAddress, "addrStatus");
   $("lnaddr").onkeydown = (e) => { if (e.key === "Enter") task(checkAddress, "addrStatus"); };
   $("webhook").onchange = () => {
