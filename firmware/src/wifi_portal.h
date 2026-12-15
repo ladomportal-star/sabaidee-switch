@@ -104,13 +104,26 @@ static void portalPage(const String &msg, bool error) {
   h += "</span></h1><p>Change the Wi-Fi · ປ່ຽນ Wi-Fi</p>";
   if (msg.length()) h += "<div class=\"" + String(error ? "err" : "ok") + "\">" + htmlEscape(msg) + "</div>";
   h += "<form method=\"post\" action=\"/save\">";
-  h += "<label for=\"pick\">Wi-Fi network · ເຄືອຂ່າຍ <small>(2.4 GHz)</small></label>";
-  h += "<select id=\"pick\" onchange=\"document.getElementById('ssid').value=this.value\"><option value=\"\">– choose –</option>" + portalNetworks + "</select>";
-  h += "<label for=\"ssid\">Wi-Fi name · ຊື່ Wi-Fi</label><input id=\"ssid\" name=\"ssid\" autocomplete=\"off\" autocapitalize=\"none\" value=\"" + htmlEscape(portalSavedSsid) + "\">";
+  // networks found: pick one from the list; the name box only shows for "Other (hidden network)"
+  if (portalNetworks.length()) {
+    String opts = portalNetworks;
+    String cur = "value=\"" + htmlEscape(portalSavedSsid) + "\"";
+    bool curListed = portalSavedSsid.length() && opts.indexOf(cur) >= 0;
+    if (curListed) opts.replace(cur, cur + " selected");
+    h += "<label for=\"pick\">Wi-Fi network · ເຄືອຂ່າຍ <small>(2.4 GHz)</small></label>";
+    h += "<select id=\"pick\">";
+    if (!curListed) h += "<option value=\"\">– choose · ເລືອກ –</option>";
+    h += opts + "<option value=\"__other__\">Other (hidden network) · ອື່ນໆ</option></select>";
+    h += "<div id=\"sw\" style=\"display:none\">";
+  } else {
+    h += "<div id=\"sw\"><p><small>No Wi-Fi found nearby – type the name. · ບໍ່ພົບ Wi-Fi, ພິມຊື່ເອງ</small></p>";
+  }
+  h += "<label for=\"ssid\">Wi-Fi name · ຊື່ Wi-Fi</label><input id=\"ssid\" name=\"ssid\" autocomplete=\"off\" autocapitalize=\"none\" value=\"" + htmlEscape(portalSavedSsid) + "\"></div>";
   h += "<label for=\"pw\">Password · ລະຫັດຜ່ານ</label><input id=\"pw\" name=\"password\" type=\"password\" autocomplete=\"off\">";
   h += "<label class=\"check\"><input type=\"checkbox\" name=\"keep\" value=\"1\"> Keep the current password · ໃຊ້ລະຫັດເກົ່າ</label>";
   h += "<button type=\"submit\">Save and restart · ບັນທຶກ</button></form>";
-  h += "<p style=\"margin-top:18px\"><small>Only the Wi-Fi is changed here. Your Lightning Address and key stay as they are.</small></p></main></body></html>";
+  h += "<p style=\"margin-top:18px\"><small>Only the Wi-Fi is changed here. Your Lightning Address and key stay as they are.</small></p></main>";
+  h += "<script>(function(){var p=document.getElementById('pick'),s=document.getElementById('ssid'),w=document.getElementById('sw');if(!p)return;function u(f){if(p.value=='__other__'){w.style.display='block';if(f){s.value='';s.focus();}}else{w.style.display='none';s.value=p.value;}}p.onchange=function(){u(true)};u(false);})();</script></body></html>";
   portalServer.send(200, "text/html; charset=utf-8", h);
 }
 

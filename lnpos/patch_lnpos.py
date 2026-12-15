@@ -390,15 +390,28 @@ void wifiSetupPortal()
                "button{margin-top:18px;width:100%;font-size:18px;font-weight:700;padding:13px;border:0;border-radius:10px;background:#f2a900;color:#3a2a00}"
                ".ok{background:#e9f7ef;color:#14532d;padding:14px;border-radius:10px}.err{background:#fdecea;color:#7a1f16;padding:12px;border-radius:10px}"
                ".check{display:flex;gap:8px;align-items:center;font-weight:400}.check input{width:auto}</style></head><body><main>"
-               "<h1>LNPoS Wi-Fi</h1><p>Change the Wi-Fi &middot; &#3739;&#3784;&#3746;&#3737; Wi-Fi</p>";
+               "<h1>LNPoS Wi-Fi</h1><p>Change the Wi-Fi &middot; &#3739;&#3784;&#3773;&#3737; Wi-Fi</p>";
     if (message.length()) h += "<div class=\"" + String(messageIsError ? "err" : "ok") + "\">" + portalEsc(message) + "</div>";
-    h += "<form method=\"post\" action=\"/save\"><label>Wi-Fi network <small>(2.4 GHz)</small></label>"
-         "<select onchange=\"document.getElementById('s').value=this.value\"><option value=\"\">&ndash; choose &ndash;</option>" + options + "</select>"
-         "<label for=\"s\">Wi-Fi name</label><input id=\"s\" name=\"ssid\" autocomplete=\"off\" autocapitalize=\"none\" value=\"" + portalEsc(ssid) + "\">"
+    h += "<form method=\"post\" action=\"/save\">";
+    if (options.length())
+    {
+      String opts = options;
+      String cur = "value=\"" + portalEsc(ssid) + "\"";
+      bool curListed = ssid.length() && opts.indexOf(cur) >= 0;
+      if (curListed) opts.replace(cur, cur + " selected");
+      h += "<label for=\"pick\">Wi-Fi network &middot; &#3776;&#3716;&#3767;&#3757;&#3714;&#3784;&#3762;&#3725; <small>(2.4 GHz)</small></label><select id=\"pick\">";
+      if (!curListed) h += "<option value=\"\">&ndash; choose &ndash;</option>";
+      h += opts + "<option value=\"__other__\">Other (hidden network)</option></select><div id=\"sw\" style=\"display:none\">";
+    }
+    else
+    {
+      h += "<div id=\"sw\"><p><small>No Wi-Fi found nearby &ndash; type the name.</small></p>";
+    }
+    h += "<label for=\"ssid\">Wi-Fi name</label><input id=\"ssid\" name=\"ssid\" autocomplete=\"off\" autocapitalize=\"none\" value=\"" + portalEsc(ssid) + "\"></div>"
          "<label for=\"p\">Password</label><input id=\"p\" name=\"password\" type=\"password\" autocomplete=\"off\">"
          "<label class=\"check\"><input type=\"checkbox\" name=\"keep\" value=\"1\"> Keep the current password</label>"
          "<button type=\"submit\">Save and restart</button></form>"
-         "<p><small>Only the Wi-Fi changes. Your LNbits key, PoS and ATM settings stay as they are.</small></p></main></body></html>";
+         "<p><small>Only the Wi-Fi changes. Your LNbits key, PoS and ATM settings stay as they are.</small></p></main><script>(function(){var p=document.getElementById('pick'),s=document.getElementById('ssid'),w=document.getElementById('sw');if(!p)return;function u(f){if(p.value=='__other__'){w.style.display='block';if(f){s.value='';s.focus();}}else{w.style.display='none';s.value=p.value;}}p.onchange=function(){u(true)};u(false);})();</script></body></html>";
     server.send(200, "text/html; charset=utf-8", h);
   };
   server.on("/", HTTP_GET, [&]() { message = ""; page(); });
