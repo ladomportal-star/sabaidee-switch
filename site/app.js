@@ -11,7 +11,7 @@ const PINS = [
   [22, ""], [23, ""], [2, "on-board LED"], [12, "may block boot"], [15, "may block boot"],
 ];
 const PREFS_KEY = "sabaideeSwitch.prefs.v2";
-const REMEMBER = ["ssid", "maxSec", "activeLow"];
+const REMEMBER = ["lnaddr", "ssid", "pin", "onSec", "maxSec", "activeLow"];
 
 let port = null;
 let link = null;
@@ -192,12 +192,14 @@ async function requireSetupMode() {
   }
 }
 
-// ------------------------------------------------------------------ choices: Lightning Address + GPIO
+// ------------------------------------------------------------------ Lightning Address + webhook
 
-const MAX_CHOICES = 8;
-const CHANNELS_KEY = PREFS_KEY + ".channels"; // LNbits base URL -> secret channel
-const CHOICES_KEY = PREFS_KEY + ".choices"; // [{addr, pin, sec}]
-let lnbitsBase = null; // shared by all choices
+let addrInfo = null; // resolved Lightning Address
+const HOOKS_KEY = PREFS_KEY + ".hooks"; // address -> webhook URL (so re-setup reuses it)
+
+function cleanHost(h) {
+  return h.trim().replace(/^(https?|wss?):\/\//i, "").replace(/\/.*$/, "");
+}
 
 // LNURL = bech32("lnurl", url bytes), as wallets expect in a QR code
 const B32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l";
@@ -226,175 +228,88 @@ function bech32(hrp, bytes) {
   return hrp + "1" + [...words, ...cs].map((d) => B32[d]).join("");
 }
 
-function readJson(key, fallback) {
-  try { return JSON.parse(localStorage.getItem(key) || "null") ?? fallback; } catch { return fallback; }
+function loadHooks() {
+  try { return JSON.parse(localStorage.getItem(HOOKS_KEY) || "{}"); } catch { return {}; }
 }
-function writeJson(key, value) {
-  try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+function saveHook(addr, url) {
+  try {
+    const h = loadHooks();
+    h[addr] = url;
+    localStorage.setItem(HOOKS_KEY, JSON.stringify(h));
+  } catch {}
 }
 function randomChannel() {
   const b = crypto.getRandomValues(new Uint8Array(12));
   return "ss-" + [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 }
-function channel() {
-  const c = $("channel").value.trim();
-  return /^[A-Za-z0-9_-]{12,}$/.test(c) ? c : null;
-}
-function setChannelFor(base) {
-  const all = readJson(CHANNELS_KEY, {});
-  if (!all[base]) {
-    all[base] = randomChannel();
-    writeJson(CHANNELS_KEY, all);
-  }
-  $("channel").value = all[base];
-}
-function webhookFor(ch) {
-  return `${lnbitsBase}/api/v1/ws/${channel()}?data=pay:${ch.user}`;
-}
-
-function pinOptions(sel, value) {
-  for (const [n, note] of PINS) {
-    const o = document.createElement("option");
-    o.value = n;
-    o.textContent = `GPIO ${n}` + (note ? ` – ${note}` : "");
-    sel.appendChild(o);
-  }
-  sel.value = value;
-}
-function usedPins(except) {
-  return [...document.querySelectorAll(".choice")].filter((c) => c !== except).map((c) => Number(c.querySelector(".pin").value));
-}
-
-function addChoice(data = {}) {
-  const box = $("choices");
-  if (box.children.length >= MAX_CHOICES) return;
-  const used = usedPins(null);
-  const pin = data.pin ?? PINS.map((p) => p[0]).find((p) => !used.includes(p));
-  const el = document.createElement("div");
-  el.className = "choice";
-  el.innerHTML = `
-    <div class="choice-head"><b class="title"></b><button type="button" class="ghost remove" title="Remove this choice">Remove</button></div>
-    <div class="grid">
-      <div class="full"><label>Lightning Address</label>
-        <div class="addr-row"><input class="addr" placeholder="e.g. bubbles@your-lnbits.com" spellcheck="false" autocomplete="off" inputmode="email"><button type="button" class="check">Check</button></div>
-        <span class="status cstatus"></span></div>
-      <div><label>Output pin <small>(GPIO)</small></label><select class="pin"></select></div>
-      <div><label>Switch on for <small>seconds</small></label><input class="sec" type="number" min="0.1" step="0.1"></div>
-    </div>
-    <div class="choice-info" hidden>
-      <img alt="QR code">
-      <div class="meta">
-        <div class="t" style="font-weight:700"></div>
-        <div class="muted info"></div>
-        <label style="margin-top:10px">Webhook URL <small>(paste into this Pay Link in LNbits)</small></label>
-        <div class="addr-row"><input class="hookurl" readonly><button type="button" class="ghost copy">Copy</button></div>
-        <div class="row" style="margin-top:10px"><button type="button" class="ghost print">Download printable QR</button><button type="button" class="ghost test">Test (no payment)</button></div>
-      </div>
-    </div>`;
-  box.appendChild(el);
-  el.querySelector(".addr").value = data.addr || "";
-  el.querySelector(".sec").value = data.sec ?? 5;
-  pinOptions(el.querySelector(".pin"), pin);
-  el.querySelector(".remove").onclick = () => { el.remove(); renumber(); saveChoices(); };
-  el.querySelector(".check").onclick = () => task(() => checkChoice(el));
-  el.querySelector(".addr").onkeydown = (e) => { if (e.key === "Enter") task(() => checkChoice(el)); };
-  el.querySelector(".addr").oninput = () => { el.info = null; el.querySelector(".choice-info").hidden = true; };
-  el.querySelector(".pin").onchange = saveChoices;
-  el.querySelector(".sec").onchange = saveChoices;
-  el.querySelector(".copy").onclick = async (e) => {
-    const v = el.querySelector(".hookurl").value;
-    try { await navigator.clipboard.writeText(v); } catch { el.querySelector(".hookurl").select(); document.execCommand("copy"); }
-    e.target.textContent = "Copied ✓";
-    setTimeout(() => (e.target.textContent = "Copy"), 1500);
-  };
-  el.querySelector(".print").onclick = () => downloadPrintable(el.info);
-  el.querySelector(".test").onclick = () => task(() => sendSignal(el));
-  renumber();
-  return el;
-}
-
-function renumber() {
-  const all = [...document.querySelectorAll(".choice")];
-  all.forEach((c, i) => {
-    const name = c.info ? c.info.user : "";
-    c.querySelector(".title").textContent = `Choice ${i + 1}` + (name ? ` – ${name}` : "");
-    c.querySelector(".remove").hidden = all.length === 1;
-  });
-  $("btnAddChoice").disabled = all.length >= MAX_CHOICES;
-  $("hookHelp").hidden = !all.some((c) => c.info);
-}
-
-function saveChoices() {
-  const list = [...document.querySelectorAll(".choice")].map((c) => ({
-    addr: c.querySelector(".addr").value.trim(),
-    pin: Number(c.querySelector(".pin").value),
-    sec: Number(c.querySelector(".sec").value),
-  }));
-  writeJson(CHOICES_KEY, list);
-}
-
-async function checkChoice(el) {
-  const st = (t, k) => { const s = el.querySelector(".cstatus"); s.textContent = t; s.className = "status cstatus" + (k ? " " + k : ""); };
-  el.info = null;
-  el.querySelector(".choice-info").hidden = true;
+function parseWebhook(url) {
   try {
-    const addr = el.querySelector(".addr").value.trim().toLowerCase();
-    const m = addr.match(/^([a-z0-9._+-]+)@([a-z0-9.-]+\.[a-z]{2,}(?::\d+)?)$/);
-    if (!m) throw new Error("That doesn’t look like a Lightning Address (name@domain).");
-    const [, user, domain] = m;
-    const others = [...document.querySelectorAll(".choice")].filter((c) => c !== el && c.info);
-    if (others.some((c) => c.info.user === user)) throw new Error("Another choice already uses this address.");
-    const wellKnown = `https://${domain}/.well-known/lnurlp/${user}`;
-    st("Checking…");
-    let res, j;
-    try {
-      res = await fetch(wellKnown);
-      j = await res.json();
-    } catch {
-      throw new Error(`Could not reach ${domain}. Check the address.`);
-    }
-    if (!res.ok || j.status === "ERROR") throw new Error(j.reason || "This Lightning Address was not found.");
-    const cb = new URL(j.callback);
-    const cbm = cb.pathname.match(/^(.*)\/lnurlp\/api\/v1\/lnurl\/cb\/([^/]+)/);
-    if (!cbm) throw new Error("This address isn’t an LNbits Pay Link. Create it in your LNbits Pay Links extension.");
-    const base = cb.origin + cbm[1];
-    if (others.length && lnbitsBase && base !== lnbitsBase) {
-      throw new Error(`All choices must be on the same LNbits server (${new URL(lnbitsBase).host}).`);
-    }
-    if (!lnbitsBase || !others.length) {
-      lnbitsBase = base;
-      if (!channel()) setChannelFor(base);
-      $("lnurlpLink").href = base + "/lnurlp/";
-    }
-    el.info = {
-      addr, user, base,
-      min: Math.ceil(j.minSendable / 1000), max: Math.floor(j.maxSendable / 1000),
-      lnurl: bech32("lnurl", new TextEncoder().encode(wellKnown)).toUpperCase(),
+    const u = new URL(url.trim());
+    const m = u.pathname.match(/^(.*)\/api\/v1\/ws\/([A-Za-z0-9_-]{12,})$/);
+    if (!m) return null;
+    return {
+      base: u.origin + m[1],
+      host: u.hostname,
+      port: Number(u.port) || (u.protocol === "https:" ? 443 : 80),
+      ssl: u.protocol === "https:",
+      channel: m[2],
     };
-    const info = el.querySelector(".choice-info");
-    info.querySelector("img").src = makeQr("lightning:" + el.info.lnurl).createDataURL(4, 0);
-    info.querySelector(".t").textContent = addr;
-    info.querySelector(".info").textContent = amountText(el.info);
-    info.querySelector(".hookurl").value = webhookFor(el.info);
-    info.hidden = false;
-    st("OK", "ok");
-    renumber();
-    saveChoices();
-  } catch (e) {
-    st(e.message, "bad");
-    renumber();
-    throw e;
+  } catch {
+    return null;
   }
 }
 
-function refreshWebhooks() {
-  for (const c of document.querySelectorAll(".choice")) {
-    if (c.info) c.querySelector(".hookurl").value = webhookFor(c.info);
+async function checkAddress() {
+  addrInfo = null;
+  $("linkCard").classList.remove("show");
+  $("hookBox").hidden = true;
+  const addr = $("lnaddr").value.trim().toLowerCase();
+  const m = addr.match(/^([a-z0-9._+-]+)@([a-z0-9.-]+\.[a-z]{2,}(?::\d+)?)$/);
+  if (!m) throw new Error("That doesn’t look like a Lightning Address (name@domain).");
+  const [, user, domain] = m;
+  const wellKnown = `https://${domain}/.well-known/lnurlp/${user}`;
+  setStatus("addrStatus", "Checking…");
+  let res, j;
+  try {
+    res = await fetch(wellKnown);
+    j = await res.json();
+  } catch {
+    throw new Error(`Could not reach ${domain}. Check the address.`);
   }
+  if (!res.ok || j.status === "ERROR") throw new Error(j.reason || "This Lightning Address was not found.");
+  const cb = new URL(j.callback);
+  const cbm = cb.pathname.match(/^(.*)\/lnurlp\/api\/v1\/lnurl\/cb\/([^/]+)/);
+  if (!cbm) {
+    throw new Error("This address isn’t an LNbits Pay Link. Create the Lightning Address in your LNbits Pay Links extension.");
+  }
+  const base = cb.origin + cbm[1];
+  let meta = [];
+  try { meta = JSON.parse(j.metadata); } catch {}
+  const text = (meta.find((x) => x[0] === "text/plain") || [])[1] || addr;
+  addrInfo = {
+    addr, base, linkId: cbm[2], text,
+    min: Math.ceil(j.minSendable / 1000), max: Math.floor(j.maxSendable / 1000),
+    lnurl: bech32("lnurl", new TextEncoder().encode(wellKnown)).toUpperCase(),
+  };
+
+  const saved = loadHooks()[addr];
+  const hook = saved && parseWebhook(saved) ? saved : `${base}/api/v1/ws/${randomChannel()}?data=paid`;
+  $("webhook").value = hook;
+  saveHook(addr, hook);
+
+  $("linkQr").src = makeQr("lightning:" + addrInfo.lnurl).createDataURL(5, 0);
+  $("linkTitle").textContent = addr;
+  $("linkInfo").textContent = `${amountText()} · LNbits at ${new URL(base).host} · print this QR and stick it on your device`;
+  $("linkCard").classList.add("show");
+  $("lnurlpLink").href = base + "/lnurlp/";
+  $("hookLinkName").textContent = `the link with username “${user}”`;
+  $("hookBox").hidden = false;
+  setStatus("addrStatus", saved ? "OK – using your saved webhook" : "OK – now do the one-time step below", "ok");
 }
 
-function amountText(info) {
-  return info.min === info.max ? `${info.min} sats` : `${info.min.toLocaleString()}–${info.max.toLocaleString()} sats`;
+function amountText() {
+  if (!addrInfo) return "";
+  return addrInfo.min === addrInfo.max ? `${addrInfo.min} sats` : `${addrInfo.min.toLocaleString()}–${addrInfo.max.toLocaleString()} sats`;
 }
 function makeQr(text) {
   const qr = qrcode(0, "M");
@@ -403,9 +318,9 @@ function makeQr(text) {
   return qr;
 }
 
-function downloadPrintable(info) {
-  if (!info) return;
-  const qr = makeQr("lightning:" + info.lnurl);
+function downloadPrintable() {
+  if (!addrInfo) return;
+  const qr = makeQr("lightning:" + addrInfo.lnurl);
   const n = qr.getModuleCount();
   const W = 800, size = 640, cell = Math.floor(size / (n + 8)), q = cell * n, H = 150 + q + 190;
   const c = document.createElement("canvas");
@@ -423,64 +338,56 @@ function downloadPrintable(info) {
   const x0 = (W - q) / 2, y0 = 150;
   for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) g.fillRect(x0 + k * cell, y0 + r * cell, cell, cell);
   g.font = "600 34px system-ui, sans-serif";
-  g.fillText(info.addr, W / 2, y0 + q + 80);
+  g.fillText(addrInfo.addr, W / 2, y0 + q + 80);
   g.font = "400 30px system-ui, sans-serif";
   g.fillStyle = "#6b655c";
-  g.fillText(amountText(info) + " · Lightning Network", W / 2, y0 + q + 130);
+  g.fillText(amountText() + " · Lightning Network", W / 2, y0 + q + 130);
   c.toBlob((blob) => {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `qr-${info.addr.replace(/[^a-z0-9]+/g, "-")}.png`;
+    a.download = `qr-${addrInfo.addr.replace(/[^a-z0-9]+/g, "-")}.png`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }, "image/png");
 }
 
-async function sendSignal(el) {
-  const st = el.querySelector(".cstatus");
-  if (!el.info || !channel()) throw new Error("Check the address first.");
-  st.textContent = "Sending test…";
-  const res = await fetch(`${lnbitsBase}/api/v1/ws/${channel()}?data=pay:${el.info.user}`, { method: "POST" });
+async function sendSignal() {
+  const hook = parseWebhook($("webhook").value);
+  if (!hook) throw new Error("No webhook URL yet – check your Lightning Address in step 1.");
+  setStatus("signalStatus", "Sending…");
+  const res = await fetch(`${hook.base}/api/v1/ws/${hook.channel}?data=paid`, { method: "POST" });
   const j = await res.json().catch(() => ({}));
   if (!res.ok || j.sent === false) throw new Error("LNbits did not accept the test signal.");
-  st.textContent = "Test sent – if the ESP32 is running, GPIO " + el.querySelector(".pin").value + " switches on now.";
-  st.className = "status cstatus ok";
+  setStatus("signalStatus", "Sent – the device should switch on now.", "ok");
 }
 
 // ------------------------------------------------------------------ settings
 
 function buildConfig() {
   const num = (id) => Number($(id).value);
-  const cards = [...document.querySelectorAll(".choice")];
-  if (!cards.length || cards.some((c) => !c.info)) throw new Error("Step 1: press “Check” on every choice (or remove empty ones).");
-  const ch = channel();
-  if (!ch) throw new Error("Step 1: the secret channel is missing – press “Check” on a choice again.");
-  const outputs = cards.map((c) => ({
-    key: c.info.user,
-    pin: Number(c.querySelector(".pin").value),
-    onMs: Math.round(Number(c.querySelector(".sec").value) * 1000),
-    addr: c.info.addr,
-  }));
-  const pins = outputs.map((o) => o.pin);
-  if (new Set(pins).size !== pins.length) throw new Error("Step 1: two choices use the same GPIO pin.");
-  if (outputs.some((o) => !(o.onMs > 0))) throw new Error("Step 1: “Switch on for” must be more than 0 seconds.");
+  if (!addrInfo) throw new Error("Step 1: enter your Lightning Address and press “Check address”.");
+  const hook = parseWebhook($("webhook").value);
+  if (!hook) throw new Error("Step 1: the webhook URL is not valid – press “Check address” again.");
   if (!$("ssid").value) throw new Error("Step 2: enter the Wi-Fi name.");
-  const all = readJson(CHANNELS_KEY, {});
-  all[lnbitsBase] = ch;
-  writeJson(CHANNELS_KEY, all);
-  saveChoices();
-  const u = new URL(lnbitsBase);
+  const onMs = Math.round(num("onSec") * 1000);
+  if (!(onMs > 0)) throw new Error("Step 2: “Switch on for” must be more than 0 seconds.");
+  saveHook(addrInfo.addr, $("webhook").value.trim());
   return {
     ssid: $("ssid").value,
     password: $("password").value,
-    host: u.hostname,
-    port: Number(u.port) || (u.protocol === "https:" ? 443 : 80),
-    ssl: u.protocol === "https:",
+    host: hook.host,
+    port: hook.port,
+    ssl: hook.ssl,
     inkey: "",
-    channel: ch,
-    outputs,
+    channel: hook.channel,
+    pin: num("pin"),
     activeLow: $("activeLow").checked,
-    maxMs: Math.max(...outputs.map((o) => o.onMs), Math.round(num("maxSec") * 1000)),
+    minSats: 1,
+    onMs,
+    perUnit: false,
+    maxMs: Math.max(onMs, Math.round(num("maxSec") * 1000)),
+    memo: "",
+    address: addrInfo.addr,
   };
 }
 
@@ -658,6 +565,17 @@ async function another() {
 
 // ------------------------------------------------------------------ tools
 
+async function testOutput() {
+  if (!link) throw new Error("Press “Connect & set up ESP32” first.");
+  const pin = Number($("pin").value);
+  const ms = Math.min(10000, Math.max(200, Math.round(Number($("onSec").value) * 1000) || 2000));
+  setStatus("toolStatus", `GPIO ${pin} on for ${(ms / 1000).toFixed(1)} s…`);
+  await requireSetupMode();
+  checkReply(await link.command(`/test ${pin} ${ms} ${$("activeLow").checked ? 1 : 0}`, isReply("/ok test"), ms + 3000));
+  await link.write("/reboot\n");
+  setStatus("toolStatus", "Done – did it switch on?", "ok");
+}
+
 async function readSettings() {
   if (!link) throw new Error("Press “Connect & set up ESP32” first.");
   await requireSetupMode();
@@ -669,14 +587,15 @@ async function readSettings() {
     return;
   }
   $("ssid").value = c.ssid;
-  if (c.channel) $("channel").value = c.channel;
-  const outs = c.outputs?.length ? c.outputs : [{ addr: c.address || "", pin: c.pin, onMs: c.onMs }];
-  $("choices").innerHTML = "";
-  for (const o of outs) addChoice({ addr: o.addr || "", pin: o.pin, sec: (o.onMs || 5000) / 1000 });
-  setStatus("toolStatus", `Loaded: Wi-Fi “${c.ssid}”, ${outs.length} choice${outs.length > 1 ? "s" : ""}. Checking addresses…`, "ok");
-  for (const el of document.querySelectorAll(".choice")) {
-    if (el.querySelector(".addr").value) await checkChoice(el).catch(() => {});
+  $("pin").value = c.pin;
+  $("onSec").value = (c.onMs || 5000) / 1000;
+  if (c.address) $("lnaddr").value = c.address;
+  if (c.channel) {
+    const hook = `${c.ssl === false ? "http" : "https"}://${c.host}${c.port && c.port !== 443 && c.port !== 80 ? ":" + c.port : ""}/api/v1/ws/${c.channel}?data=paid`;
+    if (c.address) saveHook(c.address, hook);
+    $("webhook").value = hook;
   }
+  setStatus("toolStatus", `Wi-Fi “${c.ssid}”, ${c.address || c.host}, GPIO ${c.pin}`, "ok");
 }
 
 async function disconnect() {
@@ -691,7 +610,9 @@ function updateButtons() {
   const noSerial = !("serial" in navigator);
   $("btnSetup").disabled = busy || noSerial;
   $("btnAnother").disabled = busy;
-  for (const id of ["btnRead", "btnDisconnect"]) $(id).disabled = busy || !link;
+  for (const id of ["btnTest", "btnRead", "btnDisconnect"]) $(id).disabled = busy || !link;
+  $("btnAddr").disabled = busy;
+  $("btnSignal").disabled = busy;
 }
 
 async function task(fn, statusId) {
@@ -710,11 +631,15 @@ async function task(fn, statusId) {
   }
 }
 
-async function init() {
+function init() {
+  const sel = $("pin");
+  for (const [n, note] of PINS) {
+    const o = document.createElement("option");
+    o.value = n;
+    o.textContent = `GPIO ${n}` + (note ? ` – ${note}` : "");
+    sel.appendChild(o);
+  }
   loadPrefs();
-  const saved = readJson(CHOICES_KEY, []);
-  if (saved.length) saved.forEach((d) => addChoice(d));
-  else addChoice();
 
   if (!("serial" in navigator)) $("browserNotice").classList.add("show");
   else {
@@ -728,31 +653,32 @@ async function init() {
     });
   }
 
-  $("btnAddChoice").onclick = () => { addChoice(); saveChoices(); };
-  $("channel").onchange = () => {
-    if (channel()) {
-      if (lnbitsBase) {
-        const all = readJson(CHANNELS_KEY, {});
-        all[lnbitsBase] = channel();
-        writeJson(CHANNELS_KEY, all);
-      }
-      refreshWebhooks();
-    }
+  $("btnAddr").onclick = () => task(checkAddress, "addrStatus");
+  $("lnaddr").onkeydown = (e) => { if (e.key === "Enter") task(checkAddress, "addrStatus"); };
+  $("webhook").onchange = () => {
+    if (!addrInfo) return;
+    if (parseWebhook($("webhook").value)) {
+      saveHook(addrInfo.addr, $("webhook").value.trim());
+      setStatus("addrStatus", "Webhook URL updated", "ok");
+    } else setStatus("addrStatus", "That webhook URL doesn’t look right", "bad");
   };
+  $("btnCopy").onclick = async () => {
+    try { await navigator.clipboard.writeText($("webhook").value); } catch { $("webhook").select(); document.execCommand("copy"); }
+    $("btnCopy").textContent = "Copied ✓";
+    setTimeout(() => ($("btnCopy").textContent = "Copy"), 1500);
+  };
+  $("btnSignal").onclick = () => task(sendSignal, "signalStatus");
+  $("btnPrint").onclick = downloadPrintable;
   $("btnSetup").onclick = () => task(setup, "fwInfo");
   $("btnAnother").onclick = () => task(another, "fwInfo");
+  $("btnTest").onclick = () => task(testOutput, "toolStatus");
   $("btnRead").onclick = () => task(readSettings, "toolStatus");
   $("btnDisconnect").onclick = () => task(disconnect, "toolStatus");
 
   updateButtons();
   loadManifest();
+  if ($("lnaddr").value) task(checkAddress, "addrStatus");
   log("Ready.", "me");
-  busy = true;
-  for (const el of document.querySelectorAll(".choice")) {
-    if (el.querySelector(".addr").value) await checkChoice(el).catch(() => {});
-  }
-  busy = false;
-  updateButtons();
 }
 
 init();

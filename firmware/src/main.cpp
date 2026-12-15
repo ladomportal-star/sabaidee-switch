@@ -31,22 +31,13 @@
 
 #define FW_NAME "Sabaidee Switch"
 #ifndef FW_VERSION
-#define FW_VERSION "v1.3.0"
+#define FW_VERSION "v1.2.0"
 #endif
 
 #define CONFIG_FILE "/switch.json"
 #define CONFIG_TMP "/switch.tmp"
 #define BOOT_WINDOW_MS 3000
 #define STATUS_LED 2
-#define MAX_OUTPUTS 8
-
-// One thing people can pay for: a GPIO that switches on for onMs.
-// key = the Pay Link username; the webhook sends "pay:<key>".
-struct Output {
-  String key;
-  int pin = 13;
-  uint32_t onMs = 5000;
-};
 
 struct Config {
   String ssid;
@@ -65,15 +56,13 @@ struct Config {
   String link;             // optional: only react to this LNbits Pay Link id
   String channel;          // Lightning Address mode: secret websocket channel the
                            // Pay Link webhook posts "paid" to (no key needed)
-  Output outs[MAX_OUTPUTS];
-  uint8_t nOuts = 1;
 };
 
 Config cfg;
 WebSocketsClient webSocket;
 
-bool outOn[MAX_OUTPUTS] = {false};
-uint32_t outOffAt[MAX_OUTPUTS] = {0};
+bool outputOn = false;
+uint32_t outputOffAt = 0;
 bool wsConnected = false;
 
 String recentHashes[8];
@@ -95,16 +84,10 @@ void writePin(int pin, bool on, bool activeLow) {
   digitalWrite(pin, (on != activeLow) ? HIGH : LOW);
 }
 
-void setOutput(uint8_t i, bool on) {
-  outOn[i] = on;
-  writePin(cfg.outs[i].pin, on, cfg.activeLow);
-  Serial.println("[out] GPIO " + String(cfg.outs[i].pin) + (on ? " ON" : " OFF"));
-}
-
-bool usesPin(int pin) {
-  for (uint8_t i = 0; i < cfg.nOuts; i++)
-    if (cfg.outs[i].pin == pin) return true;
-  return false;
+void setOutput(bool on) {
+  outputOn = on;
+  writePin(cfg.pin, on, cfg.activeLow);
+  Serial.println(on ? "[out] ON" : "[out] OFF");
 }
 
 String lower(String s) {
@@ -140,32 +123,6 @@ bool parseConfig(const String &text, Config &out, String &err) {
   c.channel = doc["channel"] | "";
   c.channel.trim();
 
-  JsonArray outs = doc["outputs"].as<JsonArray>();
-  if (!outs.isNull() && outs.size() > 0) {
-    if (outs.size() > MAX_OUTPUTS) { err = "too many outputs (max 8)"; return false; }
-    c.nOuts = 0;
-    for (JsonObject o : outs) {
-      Output &x = c.outs[c.nOuts];
-      x.key = o["key"] | "";
-      x.key.trim();
-      x.key.toLowerCase();
-      x.pin = o["pin"] | -1;
-      x.onMs = o["onMs"] | 5000;
-      if (!isUsableOutputPin(x.pin)) { err = "pin cannot be used as output"; return false; }
-      if (x.onMs == 0) { err = "on time must be more than 0"; return false; }
-      for (uint8_t k = 0; k < c.nOuts; k++)
-        if (c.outs[k].pin == x.pin) { err = "two choices use the same pin"; return false; }
-      c.nOuts++;
-    }
-    c.pin = c.outs[0].pin;
-    c.onMs = c.outs[0].onMs;
-  } else {
-    c.nOuts = 1;
-    c.outs[0].key = "";
-    c.outs[0].pin = c.pin;
-    c.outs[0].onMs = c.onMs;
-  }
-
   c.host.trim();
   c.host.replace("https://", "");
   c.host.replace("http://", "");
@@ -182,8 +139,7 @@ bool parseConfig(const String &text, Config &out, String &err) {
   if (!isUsableOutputPin(c.pin)) { err = "pin cannot be used as output"; return false; }
   if (c.minSats == 0) c.minSats = 1;
   if (c.onMs == 0) { err = "on time must be more than 0"; return false; }
-  for (uint8_t i = 0; i < c.nOuts; i++)
-    if (c.maxMs < c.outs[i].onMs) c.maxMs = c.outs[i].onMs;
+  if (c.maxMs < c.onMs) c.maxMs = c.onMs;
   out = c;
   return true;
 }
@@ -207,7 +163,7 @@ bool loadConfig() {
     Serial.println("[cfg] config invalid: " + err);
     return false;
   }
-  Serial.println("[cfg] loaded. host=" + cfg.host + " outputs=" + String(cfg.nOuts) + " first pin=" + String(cfg.pin) +
+  Serial.println("[cfg] loaded. host=" + cfg.host + " pin=" + String(cfg.pin) +
                  (cfg.link.length() ? " paylink=" + cfg.link : String("")) +
                  " minSats=" + String(cfg.minSats) + " onMs=" + String(cfg.onMs));
   return true;
@@ -341,29 +297,17 @@ bool seenBefore(const String &hash) {
   return false;
 }
 
-void runOutputFor(uint8_t i, uint32_t ms);
+void runOutputFor(uint32_t ms);
 
 void handlePayment(uint8_t *payload, size_t length) {
   if (cfg.channel.length()) {
     // Lightning Address mode: the Pay Link webhook sends the text "paid".
-    // "paid" -> first output; "pay:<key>" -> the output with that key.
     String msg;
-    for (size_t i = 0; i < length && i < 80; i++) msg += (char)payload[i];
+    for (size_t i = 0; i < length && i < 32; i++) msg += (char)payload[i];
     msg.trim();
-    msg.toLowerCase();
-    if (msg == "paid") {
+    if (msg.startsWith("paid")) {
       Serial.println("[pay] payment signal received");
-      runOutputFor(0, cfg.outs[0].onMs);
-    } else if (msg.startsWith("pay:")) {
-      String key = msg.substring(4);
-      for (uint8_t i = 0; i < cfg.nOuts; i++) {
-        if (cfg.outs[i].key == key) {
-          Serial.println("[pay] payment for \"" + key + "\"");
-          runOutputFor(i, cfg.outs[i].onMs);
-          return;
-        }
-      }
-      Serial.println("[pay] payment for \"" + key + "\" - no choice with that name, ignored");
+      runOutputFor(cfg.onMs);
     }
     return;
   }
@@ -407,17 +351,17 @@ void handlePayment(uint8_t *payload, size_t length) {
   }
 
   uint32_t ms = cfg.perUnit ? cfg.onMs * (sats / cfg.minSats) : cfg.onMs;
-  runOutputFor(0, ms);
+  runOutputFor(ms);
 }
 
-void runOutputFor(uint8_t i, uint32_t ms) {
+void runOutputFor(uint32_t ms) {
   if (ms > cfg.maxMs) ms = cfg.maxMs;
   uint32_t now = millis();
-  uint32_t from = outOn[i] ? outOffAt[i] : now;  // extend if already running
+  uint32_t from = outputOn ? outputOffAt : now;  // extend if already running
   uint32_t until = from + ms;
   if (until - now > cfg.maxMs) until = now + cfg.maxMs;
-  outOffAt[i] = until;
-  if (!outOn[i]) setOutput(i, true);
+  outputOffAt = until;
+  if (!outputOn) setOutput(true);
   Serial.println("[out] running for " + String(until - now) + " ms");
 }
 
@@ -457,8 +401,8 @@ void setup() {
   bool haveConfig = loadConfig();
   if (wantConfig || !haveConfig) configModeForever();
 
-  for (uint8_t i = 0; i < cfg.nOuts; i++) setOutput(i, false);
-  if (!usesPin(STATUS_LED)) pinMode(STATUS_LED, OUTPUT);
+  setOutput(false);
+  if (cfg.pin != STATUS_LED) pinMode(STATUS_LED, OUTPUT);
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -490,11 +434,10 @@ void setup() {
 void loop() {
   webSocket.loop();
 
-  for (uint8_t i = 0; i < cfg.nOuts; i++)
-    if (outOn[i] && (int32_t)(millis() - outOffAt[i]) >= 0) setOutput(i, false);
+  if (outputOn && (int32_t)(millis() - outputOffAt) >= 0) setOutput(false);
 
   // status LED: solid = listening, slow blink = not connected
-  if (!usesPin(STATUS_LED)) {
+  if (cfg.pin != STATUS_LED) {
     bool led = wsConnected ? true : ((millis() / 700) % 2 == 0);
     digitalWrite(STATUS_LED, led);
   }
