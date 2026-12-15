@@ -31,7 +31,7 @@
 
 #define FW_NAME "Sabaidee Switch"
 #ifndef FW_VERSION
-#define FW_VERSION "v1.1.0"
+#define FW_VERSION "v1.2.0"
 #endif
 
 #define CONFIG_FILE "/switch.json"
@@ -54,6 +54,8 @@ struct Config {
   uint32_t maxMs = 60000;  // upper limit for one trigger
   String memo;             // optional: only react if memo contains this
   String link;             // optional: only react to this LNbits Pay Link id
+  String channel;          // Lightning Address mode: secret websocket channel the
+                           // Pay Link webhook posts "paid" to (no key needed)
 };
 
 Config cfg;
@@ -118,6 +120,8 @@ bool parseConfig(const String &text, Config &out, String &err) {
   c.memo = doc["memo"] | "";
   c.link = doc["link"] | "";
   c.link.trim();
+  c.channel = doc["channel"] | "";
+  c.channel.trim();
 
   c.host.trim();
   c.host.replace("https://", "");
@@ -130,7 +134,8 @@ bool parseConfig(const String &text, Config &out, String &err) {
 
   if (c.ssid.length() == 0) { err = "wifi name is empty"; return false; }
   if (c.host.length() == 0) { err = "lnbits host is empty"; return false; }
-  if (c.inkey.length() < 16) { err = "invoice key looks wrong"; return false; }
+  if (c.channel.length() == 0 && c.inkey.length() < 16) { err = "set a lightning address channel or an invoice key"; return false; }
+  if (c.channel.length() && c.channel.length() < 12) { err = "channel id too short"; return false; }
   if (!isUsableOutputPin(c.pin)) { err = "pin cannot be used as output"; return false; }
   if (c.minSats == 0) c.minSats = 1;
   if (c.onMs == 0) { err = "on time must be more than 0"; return false; }
@@ -292,7 +297,20 @@ bool seenBefore(const String &hash) {
   return false;
 }
 
+void runOutputFor(uint32_t ms);
+
 void handlePayment(uint8_t *payload, size_t length) {
+  if (cfg.channel.length()) {
+    // Lightning Address mode: the Pay Link webhook sends the text "paid".
+    String msg;
+    for (size_t i = 0; i < length && i < 32; i++) msg += (char)payload[i];
+    msg.trim();
+    if (msg.startsWith("paid")) {
+      Serial.println("[pay] payment signal received");
+      runOutputFor(cfg.onMs);
+    }
+    return;
+  }
   JsonDocument doc;
   if (deserializeJson(doc, payload, length)) {
     Serial.println("[ws] message is not json, ignored");
@@ -333,8 +351,11 @@ void handlePayment(uint8_t *payload, size_t length) {
   }
 
   uint32_t ms = cfg.perUnit ? cfg.onMs * (sats / cfg.minSats) : cfg.onMs;
-  if (ms > cfg.maxMs) ms = cfg.maxMs;
+  runOutputFor(ms);
+}
 
+void runOutputFor(uint32_t ms) {
+  if (ms > cfg.maxMs) ms = cfg.maxMs;
   uint32_t now = millis();
   uint32_t from = outputOn ? outputOffAt : now;  // extend if already running
   uint32_t until = from + ms;
@@ -398,9 +419,9 @@ void setup() {
   else
     Serial.println("[wifi] not connected yet, will keep trying");
 
-  String path = "/api/v1/ws/" + cfg.inkey;
+  String path = "/api/v1/ws/" + (cfg.channel.length() ? cfg.channel : cfg.inkey);
   Serial.println("[ws] " + String(cfg.ssl ? "wss://" : "ws://") + cfg.host + ":" +
-                 String(cfg.port) + "/api/v1/ws/<invoice key>");
+                 String(cfg.port) + "/api/v1/ws/<" + String(cfg.channel.length() ? "channel" : "invoice key") + ">");
   if (cfg.ssl)
     webSocket.beginSSL(cfg.host.c_str(), cfg.port, path.c_str());
   else
