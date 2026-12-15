@@ -45,6 +45,34 @@ jobs:
           PLATFORMIO_BUILD_FLAGS: -DFW_VERSION=\"${{ steps.ver.outputs.version }}\"
         run: pio run -d firmware -e esp32 -e soundbox
 
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: arduino-esp32-2.0.17-lnpos-v1
+
+      - uses: arduino/setup-arduino-cli@v2
+
+      - name: Build LNPoS (official LNbits source + Sabaidee currency patch)
+        continue-on-error: true
+        run: |
+          # official LNbits LNPoS (MIT), pinned; the only change is lnpos/patch_lnpos.py
+          git clone -q https://github.com/lnbits/LNPoS.git /tmp/LNPoS
+          git -C /tmp/LNPoS checkout -q 998e027
+          python3 lnpos/patch_lnpos.py /tmp/LNPoS/lnpos
+          arduino-cli config init --additional-urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json --overwrite
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@2.0.17
+          arduino-cli lib install ArduinoJson@7.2.1 Keypad@3.1.1 uBitcoin@0.2.0 Base64
+          cd /tmp/LNPoS
+          arduino-cli compile \
+            --build-property "build.partitions=min_spiffs" \
+            --build-property "upload.maximum_size=1966080" \
+            --library ./libraries/TFT_eSPI --library ./libraries/QRCode \
+            --build-path /tmp/lnpos-build --fqbn esp32:esp32:ttgo-lora32 lnpos
+          ls -la /tmp/lnpos-build/*.bin
+
       - name: Merge into one image each and write manifest
         run: |
           BOOT_APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
@@ -56,17 +84,15 @@ jobs:
               --flash_mode keep --flash_freq keep --flash_size keep \
               0x1000 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $B/firmware.bin
           done
-          # official LNbits LNPoS firmware (MIT), packaged unchanged
-          LNPOS_VER=v1.0.0
-          mkdir -p /tmp/lnpos
-          if curl -fsSL -o /tmp/lnpos/app.bin https://github.com/lnbits/LNPoS/releases/download/$LNPOS_VER/lnpos.ino.bin \
-            && curl -fsSL -o /tmp/lnpos/part.bin https://github.com/lnbits/LNPoS/releases/download/$LNPOS_VER/lnpos.ino.partitions.bin \
-            && curl -fsSL -o /tmp/lnpos/boot.bin https://github.com/lnbits/LNPoS/releases/download/$LNPOS_VER/lnpos.ino.bootloader.bin; then
+          # LNPoS (built above); only published if the build worked
+          LNPOS_VER=v1.0.0-sabaidee
+          if [ -f /tmp/lnpos-build/lnpos.ino.bin ]; then
             esptool.py --chip esp32 merge_bin -o site/firmware/esp32/lnpos-$LNPOS_VER.bin \
               --flash_mode keep --flash_freq keep --flash_size keep \
-              0x1000 /tmp/lnpos/boot.bin 0x8000 /tmp/lnpos/part.bin 0xe000 "$BOOT_APP0" 0x10000 /tmp/lnpos/app.bin
+              0x1000 /tmp/lnpos-build/lnpos.ino.bootloader.bin 0x8000 /tmp/lnpos-build/lnpos.ino.partitions.bin \
+              0xe000 "$BOOT_APP0" 0x10000 /tmp/lnpos-build/lnpos.ino.bin
           else
-            echo "::warning::Could not download LNPoS $LNPOS_VER release files"
+            echo "::warning::LNPoS build failed - LNPoS tab will say the firmware is not published"
           fi
           python3 - <<PY
           import json, os
