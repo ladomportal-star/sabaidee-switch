@@ -31,7 +31,7 @@
 
 #define FW_NAME "Sabaidee Switch"
 #ifndef FW_VERSION
-#define FW_VERSION "v1.0.0"
+#define FW_VERSION "v1.1.0"
 #endif
 
 #define CONFIG_FILE "/switch.json"
@@ -53,6 +53,7 @@ struct Config {
   bool perUnit = false;    // true: onMs for every minSats paid
   uint32_t maxMs = 60000;  // upper limit for one trigger
   String memo;             // optional: only react if memo contains this
+  String link;             // optional: only react to this LNbits Pay Link id
 };
 
 Config cfg;
@@ -115,6 +116,8 @@ bool parseConfig(const String &text, Config &out, String &err) {
   c.perUnit = doc["perUnit"] | false;
   c.maxMs = doc["maxMs"] | 60000;
   c.memo = doc["memo"] | "";
+  c.link = doc["link"] | "";
+  c.link.trim();
 
   c.host.trim();
   c.host.replace("https://", "");
@@ -156,6 +159,7 @@ bool loadConfig() {
     return false;
   }
   Serial.println("[cfg] loaded. host=" + cfg.host + " pin=" + String(cfg.pin) +
+                 (cfg.link.length() ? " paylink=" + cfg.link : String("")) +
                  " minSats=" + String(cfg.minSats) + " onMs=" + String(cfg.onMs));
   return true;
 }
@@ -312,6 +316,13 @@ void handlePayment(uint8_t *payload, size_t length) {
   String memo = p["memo"] | "";
   Serial.println("[pay] received " + String(sats) + " sats, memo: " + memo);
 
+  if (cfg.link.length()) {
+    String link = p["extra"]["link"] | "";
+    if (link != cfg.link) {
+      Serial.println("[pay] not from the selected Pay Link, ignored");
+      return;
+    }
+  }
   if (cfg.memo.length() && lower(memo).indexOf(lower(cfg.memo)) < 0) {
     Serial.println("[pay] memo does not match filter, ignored");
     return;

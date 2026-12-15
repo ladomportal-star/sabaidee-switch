@@ -15,7 +15,7 @@ wss://<your-lnbits>/api/v1/ws/<invoice key>
 The message looks like `{"wallet_balance": 1234, "payment": {"amount": 21000, "status": "success", "memo": "...", ...}}` (amount in millisats).
 The firmware connects to that socket, ignores outgoing/pending/duplicate payments, and switches the output on when an incoming payment is at least your price.
 
-That means you only need a normal LNbits wallet. To give people a fixed QR code, use a Lightning Address or LNURL-pay link that pays into that wallet. Use a separate wallet for each device, or the memo filter.
+You only need a normal LNbits wallet with the Pay Links extension. Pay Link payments carry the link id, so each device reacts only to its own Pay Link.
 
 ## Folder layout
 
@@ -39,43 +39,41 @@ site/                    the flasher website (static, no build step)
 Every push to `main` rebuilds. Pushing a tag such as `v1.0.1` also attaches the `.bin` to a GitHub Release.
 To use your own domain, add it under Settings → Pages (Web Serial needs HTTPS, which Pages gives you).
 
-## Sharing it with other people
-
-The site is safe to make public: it is static, has no server and no database, and stores nothing about other users.
-Each person enters **their own** Wi-Fi and **their own** LNbits server and invoice key. These go only to their ESP32 over USB.
-The key is also sent to their own LNbits server when they press “Check server and key” or “Create test invoice”.
-The page remembers non-secret fields (server, pin, price…) in that browser’s local storage. It never stores the Wi-Fi password or the key.
-
-“Check server and key” warns if someone pastes an **admin** key by mistake (LNbits only returns a wallet `id` for admin keys).
-
-## Setting up many boards
-
-1. Fill in step 3 once, then **Export settings file** to reuse it later. The file contains the Wi-Fi password and key, so keep it private.
-2. Tick **“Setting up many boards”** in step 2.
-3. For each board: plug in → **Connect** → **Install**. The page flashes, saves the settings, starts the device, and counts the boards.
-   Then press **Disconnect** and plug in the next board.
-
-If several boards use **one wallet**, each one sees every payment. Give each board its own wallet, or its own Pay Link description (`Bubbles 1`, `Bubbles 2`…) and change the memo filter before installing each board.
-
-## Using the flasher
+## Using the flasher (3 steps, nothing to download)
 
 Use Chrome or Edge on a computer.
 
-1. **Connect**: pick the ESP32’s USB port.
-2. **Install firmware**: writes one merged image at 0x0. Tick “Erase everything first” for a clean start.
-3. **Settings**: Wi-Fi, LNbits server, invoice/read key, output pin, price, run time. “Test output” pulses the pin so you can check the wiring. “Save to device” stores the settings in the ESP32’s flash (LittleFS, `/switch.json`).
-4. **Start device**: restarts into normal mode. “Create test invoice” makes an invoice through the LNbits API and shows a QR code. Pay it and watch the output switch on.
+1. **Your LNbits Pay Link**: enter your LNbits server and the wallet’s **Invoice/read key**, press **Load my Pay Links**, and pick the Pay Link that should switch the device on.
+   The page shows the Pay Link’s QR and can **download a printable QR** to stick on the device. If someone pastes an admin key, the page refuses it.
+2. **Your device**: Wi-Fi name and password, output pin, and how many seconds to switch on.
+3. **Connect & set up ESP32**: one button does everything:
+   - connects over USB,
+   - installs the firmware, or skips this if the board already has the latest version,
+   - saves the settings,
+   - reboots and waits until the ESP32 is on Wi-Fi and listening to LNbits.
 
-### Settings
+   For the next board, press **Set up another ESP32**.
 
-| Setting | Meaning |
+The ESP32 only reacts to payments from the chosen Pay Link. LNbits tags those payments with `extra.link = <pay link id>`.
+That means several devices can share one wallet, with one Pay Link each.
+If the Pay Link is priced in sats and “Pay more = run longer” is on, paying 2× the link minimum runs 2× as long.
+
+## Sharing it with other people
+
+The site is static, with no server, so it is safe to make public. Each person uses their own LNbits and Wi-Fi.
+Secrets go only to their ESP32 over USB, and to their own LNbits server when the page loads their Pay Links.
+The browser remembers the server, Wi-Fi name and choices, but never the password or the key.
+
+### Settings stored on the ESP32 (`/switch.json`)
+
+| Key | Meaning |
 |---|---|
-| Price in sats | Smaller payments are ignored |
-| Switch on for | Seconds the output stays on |
-| If someone pays more | *Same time*, or *longer* = time × (paid ÷ price) |
-| Longest run | Upper limit for one run, including stacked payments |
-| Memo filter | Only react if the payment memo contains this text (case-insensitive) |
-| Active LOW | Tick for relay boards that switch on when the pin is LOW |
+| `ssid`, `password` | Wi-Fi |
+| `host`, `port`, `ssl`, `inkey` | LNbits server and invoice/read key |
+| `link` | Pay Link id. Only its payments trigger. Empty means any incoming payment |
+| `pin`, `activeLow` | output GPIO |
+| `onMs`, `perUnit`, `minSats`, `maxMs` | run time, “pay more = run longer” (per `minSats`), upper limit |
+| `memo` | optional memo text filter |
 
 ## Wiring a bubble toy
 
