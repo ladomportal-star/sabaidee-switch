@@ -134,7 +134,7 @@ The firmware is the official LNbits LNPoS source (pinned commit) with one patch,
   - At start-up the LNPoS waits up to 20 s for Wi-Fi instead of 3 s.
 
 - **QR brightness:** keys **1** (brighter) / **4** (dimmer) on any QR screen. The keys are shown on screen, and the level is remembered after restart.
-- **Turn off:** press **0** in the main menu, then **#** to confirm. Any key turns it on again. It also sleeps by itself after 30 s without use on battery.
+- **Turn off:** press **0** in the main menu, then **#** to confirm. Only a real key press turns it on again (the official wake pin floated, so moving the device woke it). It also sleeps by itself after 30 s without use on battery.
 - **Offline PoS hides while Wi-Fi works**, because Online PoS is used then. It comes back by itself when there's no Wi-Fi.
 
 **ATM / Offline PoS strings:** pressing **Check** reads your devices from the LNbits **FOSSA** (ATM) and **LNPoS** (Offline PoS) extensions with the invoice key and fills the strings in. Creating a device needs the admin key, so create it once in LNbits first. The ATM menu only appears on the LNPoS when an ATM string is saved.

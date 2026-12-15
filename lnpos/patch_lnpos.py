@@ -12,6 +12,8 @@ Changes (everything else stays official):
     replies (HTTP/1.0, no chunked parsing), payment check sends the key, 20 s Wi-Fi start-up.
   * QR brightness (keys 1 / 4) is shown on the QR screen and remembered after restart.
   * Main menu: 0 = turn off (deep sleep, any key turns it on again).
+  * Sleep/turn off wakes only on a real key press (rows held high, columns pulled down);
+    the official wake pin floated, so moving the device turned it on.
   * Offline PoS is hidden while Wi-Fi works (Online PoS is used); it returns when Wi-Fi is gone.
   * The Settings screen waits 5 s for the key instead of 2 s.
   * Settings → 4 WIFI: the LNPoS opens a hotspot "LNPoS-XXXX"; join it with a phone and
@@ -603,6 +605,62 @@ void powerOffDevice()
 #endif
   Serial.println("Turned off by the user");
   esp_deep_sleep_start();
+}
+"""
+
+
+# ---- reliable wake from sleep / turn off
+# The official code wakes on keypad column GPIO32 going HIGH, but in deep sleep nothing drives the
+# rows and nothing pulls GPIO32 down: the pin floats, so moving or touching the device wakes it.
+# Now: rows held HIGH through deep sleep, the three columns (RTC pins 33/32/25) pulled DOWN,
+# wake when any column goes HIGH = only a real key press, and every key works.
+s = rep(s, "          esp_sleep_enable_ext0_wakeup(GPIO_NUM_32, 1); // 1 = High, 0 = Low", "          keypadWakeSetup();")
+s = rep(s, "    esp_sleep_enable_ext0_wakeup(GPIO_NUM_32, 1);  // any key wakes it", "    keypadWakeSetup();  // only a real key press wakes it")
+s = rep(s, """void setup()
+{
+  Serial.begin(115200);
+""", """void setup()
+{
+  keypadWakeRelease();  // Sabaidee: undo the sleep pin hold
+  Serial.begin(115200);
+""")
+s = rep(s, "#include <ArduinoJson.h>", """#include <ArduinoJson.h>
+#include "driver/rtc_io.h"
+#include "driver/gpio.h"
+""")
+s += r"""
+
+// ---------------------------------------------------------------- Sabaidee: keypad wake-up
+void keypadWakeSetup()
+{
+  for (byte i = 0; i < rows; i++)
+  {
+    pinMode(rowPins[i], OUTPUT);
+    digitalWrite(rowPins[i], HIGH);
+    gpio_hold_en((gpio_num_t)rowPins[i]);
+  }
+  gpio_deep_sleep_hold_en();
+  uint64_t mask = 0;
+  for (byte i = 0; i < cols; i++)
+  {
+    gpio_num_t c = (gpio_num_t)colPins[i];
+    rtc_gpio_init(c);
+    rtc_gpio_set_direction(c, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pullup_dis(c);
+    rtc_gpio_pulldown_en(c);
+    mask |= (1ULL << colPins[i]);
+  }
+  esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);  // keep the pull-downs on
+  esp_sleep_enable_ext1_wakeup(mask, ESP_EXT1_WAKEUP_ANY_HIGH);
+}
+
+void keypadWakeRelease()
+{
+  gpio_deep_sleep_hold_dis();
+  for (byte i = 0; i < rows; i++)
+    gpio_hold_dis((gpio_num_t)rowPins[i]);
+  for (byte i = 0; i < cols; i++)
+    rtc_gpio_deinit((gpio_num_t)colPins[i]);
 }
 """
 
