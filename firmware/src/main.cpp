@@ -31,7 +31,7 @@
 
 #define FW_NAME "Sabaidee Switch"
 #ifndef FW_VERSION
-#define FW_VERSION "v1.2.1"
+#define FW_VERSION "v1.2.2"
 #endif
 
 #define CONFIG_FILE "/switch.json"
@@ -172,6 +172,10 @@ bool loadConfig() {
 // ---------------------------------------------------------------- config mode
 
 void handleCommand(String line) {
+  // drop noise bytes that can arrive while the chip resets
+  int start = line.indexOf('/');
+  if (start < 0) return;
+  line = line.substring(start);
   String raw = line;  // keep spaces inside config chunks
   line.trim();
   if (line.length() == 0) return;
@@ -191,7 +195,7 @@ void handleCommand(String line) {
     text.replace("\n", "");
     Serial.println("/config " + (text.length() ? text : String("{}")));
   } else if (line == "/config-clear") {
-    LittleFS.remove(CONFIG_TMP);
+    if (LittleFS.exists(CONFIG_TMP)) LittleFS.remove(CONFIG_TMP);
     File f = LittleFS.open(CONFIG_TMP, "w");
     if (f) f.close();
     Serial.println("/ok clear");
@@ -212,7 +216,7 @@ void handleCommand(String line) {
       Serial.println("/error " + err);
       return;
     }
-    LittleFS.remove(CONFIG_FILE);
+    if (LittleFS.exists(CONFIG_FILE)) LittleFS.remove(CONFIG_FILE);
     if (!LittleFS.rename(CONFIG_TMP, CONFIG_FILE)) {
       Serial.println("/error cannot save file");
       return;
@@ -406,12 +410,28 @@ void scanForNetwork() {
   int n = WiFi.scanNetworks();
   wifiSeen = false;
   String nearby;
+  String want = cfg.ssid;
+  want.trim();
+  want.toLowerCase();
+  String close;  // same name except spaces / capital letters
   for (int i = 0; i < n; i++) {
-    if (WiFi.SSID(i) == cfg.ssid) {
+    String s = WiFi.SSID(i);
+    if (s == cfg.ssid) {
       wifiSeen = true;
       Serial.println("[wifi] found \"" + cfg.ssid + "\", signal " + String(WiFi.RSSI(i)) + " dBm");
+    } else {
+      String t = s;
+      t.trim();
+      t.toLowerCase();
+      if (t == want && close.length() == 0) close = s;
     }
-    if (i < 8) nearby += (nearby.length() ? ", " : "") + WiFi.SSID(i);
+    if (i < 8) nearby += (nearby.length() ? ", " : "") + s;
+  }
+  if (!wifiSeen && close.length()) {
+    // typo in spaces or capital letters: use the real network name
+    Serial.println("[wifi] using \"" + close + "\" (you typed \"" + cfg.ssid + "\")");
+    cfg.ssid = close;
+    wifiSeen = true;
   }
   if (!wifiSeen)
     Serial.println("[wifi] \"" + cfg.ssid + "\" not visible. Networks the ESP32 can see: " + (nearby.length() ? nearby : String("none")));

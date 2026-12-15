@@ -343,6 +343,7 @@ function buildConfig() {
   if (!addrInfo || addrInfo.key !== $("inkey").value.trim() || addrInfo.addr !== $("lnaddr").value.trim().toLowerCase()) {
     throw new Error("Step 1: enter your Lightning Address and invoice/read key, then press “Check”.");
   }
+  $("ssid").value = $("ssid").value.trim(); // a stray space makes the network "not found"
   if (!$("ssid").value) throw new Error("Step 2: enter the Wi-Fi name.");
   const onMs = Math.round(num("onSec") * 1000);
   if (!(onMs > 0)) throw new Error("Step 2: “Switch on for” must be more than 0 seconds.");
@@ -643,7 +644,11 @@ function init() {
   $("btnAddr").onclick = () => task(checkAddress, "addrStatus");
   for (const id of ["lnaddr", "inkey"]) {
     $(id).onkeydown = (e) => { if (e.key === "Enter") task(checkAddress, "addrStatus"); };
-    $(id).oninput = () => { if (addrInfo) { addrInfo = null; $("linkCard").classList.remove("show"); setStatus("addrStatus", "Press “Check” again"); } };
+    $(id).oninput = () => {
+      if (addrInfo) { addrInfo = null; $("linkCard").classList.remove("show"); setStatus("addrStatus", "Press “Check” again"); }
+      // check by itself once both fields look complete (e.g. right after pasting the key)
+      if (/^[0-9a-f]{32}$/i.test($("inkey").value.trim()) && /@.+\./.test($("lnaddr").value)) task(checkAddress, "addrStatus");
+    };
   }
   $("btnPrint").onclick = downloadPrintable;
   $("btnSetup").onclick = () => task(setup, "fwInfo");
