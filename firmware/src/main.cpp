@@ -29,9 +29,14 @@
 #include <ArduinoJson.h>
 #include <WebSocketsClient.h>
 
+#ifdef SOUNDBOX
+#include "soundbox.h"
+#define FW_NAME "Sabaidee Soundbox"
+#else
 #define FW_NAME "Sabaidee Switch"
+#endif
 #ifndef FW_VERSION
-#define FW_VERSION "v1.2.2"
+#define FW_VERSION "v1.3.0"
 #endif
 
 #define CONFIG_FILE "/switch.json"
@@ -53,6 +58,7 @@ struct Config {
   bool perUnit = false;    // true: onMs for every minSats paid
   uint32_t maxMs = 60000;  // upper limit for one trigger
   String memo;             // optional: only react if memo contains this
+  uint8_t volume = 80;     // soundbox: 0..100
   String link;             // optional: only react to this LNbits Pay Link id
   String channel;          // Lightning Address mode: secret websocket channel the
                            // Pay Link webhook posts "paid" to (no key needed)
@@ -118,6 +124,8 @@ bool parseConfig(const String &text, Config &out, String &err) {
   c.perUnit = doc["perUnit"] | false;
   c.maxMs = doc["maxMs"] | 60000;
   c.memo = doc["memo"] | "";
+  c.volume = doc["volume"] | 80;
+  if (c.volume > 100) c.volume = 100;
   c.link = doc["link"] | "";
   c.link.trim();
   c.channel = doc["channel"] | "";
@@ -223,6 +231,16 @@ void handleCommand(String line) {
     }
     cfg = test;
     Serial.println("/ok saved");
+#ifdef SOUNDBOX
+  } else if (line.startsWith("/say ")) {
+    // /say <sats> [volume]  - speak an amount to check the speaker
+    int a = line.indexOf(' ');
+    int b = line.indexOf(' ', a + 1);
+    uint32_t sats = (b > 0 ? line.substring(a + 1, b) : line.substring(a + 1)).toInt();
+    if (b > 0) sbVolume = constrain(line.substring(b + 1).toInt(), 0, 100);
+    sbSayAmount(sats);
+    Serial.println("/ok say");
+#endif
   } else if (line.startsWith("/test ")) {
     // /test <pin> <ms> <activeLow 0|1>
     int a = line.indexOf(' ');
@@ -354,6 +372,11 @@ void handlePayment(uint8_t *payload, size_t length) {
     return;
   }
 
+#ifdef SOUNDBOX
+  Serial.println("[snd] announcing " + String(sats) + " sats");
+  sbEnqueue(sats);
+  return;
+#endif
   uint32_t ms = cfg.perUnit ? cfg.onMs * (sats / cfg.minSats) : cfg.onMs;
   runOutputFor(ms);
 }
@@ -374,6 +397,12 @@ void onWsEvent(WStype_t type, uint8_t *payload, size_t length) {
     case WStype_CONNECTED:
       wsConnected = true;
       Serial.println("[ws] connected - waiting for payments");
+#ifdef SOUNDBOX
+      {
+        static bool saidReady = false;  // say "ready" once after power-on
+        if (!saidReady) { saidReady = true; sbEnqueue(SB_READY_MARK); }
+      }
+#endif
       break;
     case WStype_DISCONNECTED:
       if (wsConnected) Serial.println("[ws] disconnected, retrying");
@@ -453,8 +482,14 @@ void setup() {
   bool haveConfig = loadConfig();
   if (wantConfig || !haveConfig) configModeForever();
 
+#ifdef SOUNDBOX
+  sbVolume = cfg.volume;
+  sbInit();
+  pinMode(STATUS_LED, OUTPUT);
+#else
   setOutput(false);
   if (cfg.pin != STATUS_LED) pinMode(STATUS_LED, OUTPUT);
+#endif
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -497,10 +532,15 @@ void loop() {
     wasUp = up;
   }
 
+#ifdef SOUNDBOX
+  sbService();  // speak one queued announcement (blocks while speaking)
+  {
+#else
   if (outputOn && (int32_t)(millis() - outputOffAt) >= 0) setOutput(false);
 
   // status LED: solid = listening, slow blink = not connected
   if (cfg.pin != STATUS_LED) {
+#endif
     bool led = wsConnected ? true : ((millis() / 700) % 2 == 0);
     digitalWrite(STATUS_LED, led);
   }

@@ -43,22 +43,26 @@ jobs:
       - name: Build firmware
         env:
           PLATFORMIO_BUILD_FLAGS: -DFW_VERSION=\"${{ steps.ver.outputs.version }}\"
-        run: pio run -d firmware -e esp32
+        run: pio run -d firmware -e esp32 -e soundbox
 
-      - name: Merge into one image and write manifest
+      - name: Merge into one image each and write manifest
         run: |
-          B=firmware/.pio/build/esp32
           BOOT_APP0=$(find ~/.platformio/packages/framework-arduinoespressif32 -name boot_app0.bin | head -1)
           mkdir -p site/firmware/esp32
-          esptool.py --chip esp32 merge_bin -o site/firmware/esp32/sabaidee-switch-esp32.bin \
-            --flash_mode keep --flash_freq keep --flash_size keep \
-            0x1000 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $B/firmware.bin
+          for ENV in esp32 soundbox; do
+            B=firmware/.pio/build/$ENV
+            NAME=$([ "$ENV" = "esp32" ] && echo sabaidee-switch-esp32 || echo sabaidee-soundbox-esp32)
+            esptool.py --chip esp32 merge_bin -o site/firmware/esp32/$NAME.bin \
+              --flash_mode keep --flash_freq keep --flash_size keep \
+              0x1000 $B/bootloader.bin 0x8000 $B/partitions.bin 0xe000 "$BOOT_APP0" 0x10000 $B/firmware.bin
+          done
           cat > site/firmware/manifest.json <<JSON
           {
             "name": "Sabaidee Switch",
             "version": "${{ steps.ver.outputs.version }}",
             "builds": [
-              { "chip": "ESP32", "file": "esp32/sabaidee-switch-esp32.bin", "offset": 0 }
+              { "variant": "switch", "chip": "ESP32", "file": "esp32/sabaidee-switch-esp32.bin", "offset": 0 },
+              { "variant": "soundbox", "chip": "ESP32", "file": "esp32/sabaidee-soundbox-esp32.bin", "offset": 0 }
             ]
           }
           JSON
@@ -73,7 +77,9 @@ jobs:
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
-          files: site/firmware/esp32/sabaidee-switch-esp32.bin
+          files: |
+            site/firmware/esp32/sabaidee-switch-esp32.bin
+            site/firmware/esp32/sabaidee-soundbox-esp32.bin
 
       - uses: actions/upload-pages-artifact@v3
         with:
