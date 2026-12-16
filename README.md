@@ -79,7 +79,7 @@ The Wi-Fi password and key go only to their ESP32 over USB, and the key to their
 3. Join it with a phone. A setup page opens (captive portal, or `http://192.168.4.1`).
 4. Pick the network, type the password and save. The device restarts.
 
-- **Only `ssid`/`password` change.** The key and other settings are never shown or changed.
+- **The page also changes** the switch time and minimum sats (Switch) or the volume (Soundbox). Leave the password empty to keep it. The key and Lightning Address are never shown or changed.
 - **The hotspot closes itself** when the old Wi-Fi works again and no phone is connected, and it restarts after 10 minutes.
 
 **LNPoS:**

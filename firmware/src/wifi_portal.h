@@ -47,7 +47,10 @@ static String htmlEscape(const String &in) {
 }
 
 // Change only ssid/password in the saved settings. Returns "" or an error text.
-String portalSaveWifi(const String &ssidIn, const String &passwordIn, bool keepPassword) {
+// Saves the Wi-Fi and (when sent) the switch time / minimum sats / soundbox volume.
+// The key and Lightning Address are never shown or changed here.
+String portalSaveWifi(const String &ssidIn, const String &passwordIn, bool keepPassword,
+                      const String &onSecIn = "", const String &minSatsIn = "", const String &volumeIn = "") {
   String ssid = ssidIn;
   ssid.trim();
   if (ssid.length() == 0) return "Please enter the Wi-Fi name";
@@ -59,8 +62,35 @@ String portalSaveWifi(const String &ssidIn, const String &passwordIn, bool keepP
   f.close();
   JsonDocument doc;
   if (deserializeJson(doc, text)) return "Saved settings are damaged - set it up from the website again";
+  // same network + empty password = keep the saved password (e.g. only the time was changed)
+  String savedSsid = doc["ssid"] | "";
+  if (passwordIn.length() == 0 && ssid == savedSsid) keepPassword = true;
   doc["ssid"] = ssid;
   if (!keepPassword) doc["password"] = passwordIn;
+  String v = onSecIn;
+  v.trim();
+  if (v.length()) {
+    v.replace(",", ".");
+    float sec = v.toFloat();
+    if (sec < 0.1f || sec > 3600.0f) return "Seconds: use a number from 0.1 to 3600";
+    doc["onMs"] = (long)(sec * 1000.0f + 0.5f);
+  }
+  v = minSatsIn;
+  v.trim();
+  if (v.length()) {
+    for (size_t i = 0; i < v.length(); i++)
+      if (v[i] < '0' || v[i] > '9') return "Minimum sats: use a whole number";
+    long ms = v.toInt();
+    if (ms < 1 || ms > 10000000) return "Minimum sats: use a number from 1 to 10,000,000";
+    doc["minSats"] = ms;
+  }
+  v = volumeIn;
+  v.trim();
+  if (v.length()) {
+    long vol = v.toInt();
+    if (vol < 0 || vol > 100) return "Volume: 0 to 100";
+    doc["volume"] = vol;
+  }
   String out;
   serializeJson(doc, out);
   Config check;
@@ -101,7 +131,7 @@ static void portalPage(const String &msg, bool error) {
 #else
   h += "Switch";
 #endif
-  h += "</span></h1><p>Change the Wi-Fi · ປ່ຽນ Wi-Fi</p>";
+  h += "</span></h1><p>Wi-Fi and settings · ຕັ້ງຄ່າ</p>";
   if (msg.length()) h += "<div class=\"" + String(error ? "err" : "ok") + "\">" + htmlEscape(msg) + "</div>";
   h += "<form method=\"post\" action=\"/save\">";
   // networks found: pick one from the list; the name box only shows for "Other (hidden network)"
@@ -119,10 +149,21 @@ static void portalPage(const String &msg, bool error) {
     h += "<div id=\"sw\"><p><small>No Wi-Fi found nearby – type the name. · ບໍ່ພົບ Wi-Fi, ພິມຊື່ເອງ</small></p>";
   }
   h += "<label for=\"ssid\">Wi-Fi name · ຊື່ Wi-Fi</label><input id=\"ssid\" name=\"ssid\" autocomplete=\"off\" autocapitalize=\"none\" value=\"" + htmlEscape(portalSavedSsid) + "\"></div>";
-  h += "<label for=\"pw\">Password · ລະຫັດຜ່ານ</label><input id=\"pw\" name=\"password\" type=\"password\" autocomplete=\"off\">";
+  h += "<label for=\"pw\">Password · ລະຫັດຜ່ານ</label><input id=\"pw\" name=\"password\" type=\"password\" autocomplete=\"off\" placeholder=\"empty = keep the current password\">";
   h += "<label class=\"check\"><input type=\"checkbox\" name=\"keep\" value=\"1\"> Keep the current password · ໃຊ້ລະຫັດເກົ່າ</label>";
+#ifdef SOUNDBOX
+  h += "<label for=\"vol\">Volume · ລະດັບສຽງ <small id=\"volv\">" + String(cfg.volume) + "</small></label>";
+  h += "<input id=\"vol\" name=\"volume\" type=\"range\" min=\"0\" max=\"100\" value=\"" + String(cfg.volume) + "\" oninput=\"document.getElementById('volv').textContent=this.value\">";
+#else
+  String sec = (cfg.onMs % 1000 == 0) ? String(cfg.onMs / 1000) : String(cfg.onMs / 1000.0, 1);
+  h += "<label for=\"sec\">Switch on for (seconds) · ເປີດດົນ (ວິນາທີ)</label>";
+  h += "<input id=\"sec\" name=\"onSec\" type=\"number\" inputmode=\"decimal\" step=\"0.1\" min=\"0.1\" max=\"3600\" value=\"" + sec + "\">";
+  if (cfg.perUnit) h += "<p><small>“Longer for bigger payments” is on: this is the time for each minimum payment.</small></p>";
+  h += "<label for=\"min\">Minimum payment (sats) · ຈ່າຍຕ່ຳສຸດ (sats)</label>";
+  h += "<input id=\"min\" name=\"minSats\" type=\"number\" inputmode=\"numeric\" step=\"1\" min=\"1\" value=\"" + String(cfg.minSats) + "\">";
+#endif
   h += "<button type=\"submit\">Save and restart · ບັນທຶກ</button></form>";
-  h += "<p style=\"margin-top:18px\"><small>Only the Wi-Fi is changed here. Your Lightning Address and key stay as they are.</small></p></main>";
+  h += "<p style=\"margin-top:18px\"><small>Your Lightning Address and key are never shown or changed here.</small></p></main>";
   h += "<script>(function(){var p=document.getElementById('pick'),s=document.getElementById('ssid'),w=document.getElementById('sw');if(!p)return;function u(f){if(p.value=='__other__'){w.style.display='block';if(f){s.value='';s.focus();}}else{w.style.display='none';s.value=p.value;}}p.onchange=function(){u(true)};u(false);})();</script></body></html>";
   portalServer.send(200, "text/html; charset=utf-8", h);
 }
@@ -144,13 +185,14 @@ void portalStart(const char *why) {
   portalDns.start(53, "*", WiFi.softAPIP());
   portalServer.on("/", HTTP_GET, []() { portalPage("", false); });
   portalServer.on("/save", HTTP_POST, []() {
-    String err = portalSaveWifi(portalServer.arg("ssid"), portalServer.arg("password"), portalServer.hasArg("keep"));
+    String err = portalSaveWifi(portalServer.arg("ssid"), portalServer.arg("password"), portalServer.hasArg("keep"),
+                                portalServer.arg("onSec"), portalServer.arg("minSats"), portalServer.arg("volume"));
     if (err.length()) {
       portalPage(err, true);
       return;
     }
     portalPage("Saved! The device restarts and joins \"" + portalServer.arg("ssid") + "\". You can close this page.", false);
-    Serial.println("[portal] new Wi-Fi saved: " + portalServer.arg("ssid") + " - restarting");
+    Serial.println("[portal] settings saved (Wi-Fi " + portalServer.arg("ssid") + ") - restarting");
     delay(1500);
     ESP.restart();
   });
