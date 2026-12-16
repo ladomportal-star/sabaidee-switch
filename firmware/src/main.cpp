@@ -36,7 +36,7 @@
 #define FW_NAME "Sabaidee Switch"
 #endif
 #ifndef FW_VERSION
-#define FW_VERSION "v1.4.4"
+#define FW_VERSION "v1.4.5"
 #endif
 
 #define CONFIG_FILE "/switch.json"
