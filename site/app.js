@@ -6,7 +6,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Output pins that are safe on a classic ESP32 (first ones are best).
 const PINS = [
-  [13, "recommended"], [25, ""], [26, ""], [27, ""], [32, ""], [33, ""],
+  [25, "recommended"], [13, ""], [26, ""], [27, ""], [32, ""], [33, ""],
   [4, ""], [5, ""], [14, ""], [16, ""], [17, ""], [18, ""], [19, ""], [21, ""],
   [22, ""], [23, ""], [2, "on-board LED"],
 ];
@@ -896,7 +896,7 @@ function init() {
   const showVol = () => ($("volumeVal").textContent = $("volume").value + "%");
   $("volume").addEventListener("input", showVol);
   showVol();
-  if (!$("pin").value) $("pin").value = "13"; // a saved pin that is no longer offered
+  if (!$("pin").value) $("pin").value = "25"; // a saved pin that is no longer offered
 
   if (!("serial" in navigator)) $("browserNotice").classList.add("show");
   else {

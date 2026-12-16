@@ -36,7 +36,7 @@
 #define FW_NAME "Sabaidee Switch"
 #endif
 #ifndef FW_VERSION
-#define FW_VERSION "v1.4.2"
+#define FW_VERSION "v1.4.3"
 #endif
 
 #define CONFIG_FILE "/switch.json"
@@ -51,7 +51,11 @@ struct Config {
   uint16_t port = 443;
   bool ssl = true;
   String inkey;         // invoice/read key of the wallet
-  int pin = 13;         // output GPIO
+#ifdef SOUNDBOX
+  int pin = 13;         // output GPIO (25 is the speaker's LRC on the soundbox)
+#else
+  int pin = 25;         // output GPIO
+#endif
   bool activeLow = false;  // true for most relay modules
   uint32_t minSats = 21;   // smallest payment that triggers
   uint32_t onMs = 5000;    // how long to switch on
@@ -117,7 +121,11 @@ bool parseConfig(const String &text, Config &out, String &err) {
   c.port = doc["port"] | 443;
   c.ssl = doc["ssl"] | true;
   c.inkey = doc["inkey"] | "";
+#ifdef SOUNDBOX
   c.pin = doc["pin"] | 13;
+#else
+  c.pin = doc["pin"] | 25;
+#endif
   c.activeLow = doc["activeLow"] | false;
   c.minSats = doc["minSats"] | 21;
   c.onMs = doc["onMs"] | 5000;
