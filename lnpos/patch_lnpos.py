@@ -378,7 +378,14 @@ void wifiSetupPortal()
 
   WiFi.disconnect();
   WiFi.mode(WIFI_STA);
-  int n = WiFi.scanNetworks();
+  delay(200);
+  int n = -1;
+  for (int tries = 0; tries < 3 && n < 0; tries++)  // a scan can fail right after disconnecting
+  {
+    n = WiFi.scanNetworks();
+    if (n < 0) delay(300);
+  }
+  Serial.println("[portal] found " + String(n < 0 ? 0 : n) + " Wi-Fi networks");
   String options;
   for (int i = 0; i < n && i < 20; i++)
   {

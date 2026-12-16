@@ -73,8 +73,28 @@ String portalSaveWifi(const String &ssidIn, const String &passwordIn, bool keepP
   return "";
 }
 
+static uint32_t portalLastScan = 0;
+
+// The ESP32 often can't scan while it is busy joining the saved Wi-Fi (scan returns -2), and the
+// hotspot opens exactly then. So: pause joining, scan (up to 3 tries), then go back to joining.
 static void portalScan() {
-  int n = WiFi.scanNetworks();
+  bool busy = WiFi.status() != WL_CONNECTED && !portalStaPaused;
+  if (busy) {
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false);
+    delay(100);
+  }
+  int n = -1;
+  for (int tries = 0; tries < 3 && n < 0; tries++) {
+    n = WiFi.scanNetworks();
+    if (n < 0) delay(300);
+  }
+  portalLastScan = millis();
+  Serial.println("[portal] found " + String(n < 0 ? 0 : n) + " Wi-Fi networks");
+  if (busy) {
+    WiFi.setAutoReconnect(true);
+    WiFi.begin(cfg.ssid.c_str(), cfg.password.c_str());
+  }
   portalNetworks = "";
   for (int i = 0; i < n && i < 20; i++) {
     String s = WiFi.SSID(i);
@@ -110,13 +130,13 @@ static void portalPage(const String &msg, bool error) {
     String cur = "value=\"" + htmlEscape(portalSavedSsid) + "\"";
     bool curListed = portalSavedSsid.length() && opts.indexOf(cur) >= 0;
     if (curListed) opts.replace(cur, cur + " selected");
-    h += "<label for=\"pick\">Wi-Fi network · ເຄືອຂ່າຍ <small>(2.4 GHz)</small></label>";
+    h += "<label for=\"pick\">Wi-Fi network · ເຄືອຂ່າຍ <small>(2.4 GHz)</small> <a href=\"/?scan=1\" style=\"float:right;font-weight:400\">↻ Scan again · ຊອກໃໝ່</a></label>";
     h += "<select id=\"pick\">";
     if (!curListed) h += "<option value=\"\">– choose · ເລືອກ –</option>";
     h += opts + "<option value=\"__other__\">Other (hidden network) · ອື່ນໆ</option></select>";
     h += "<div id=\"sw\" style=\"display:none\">";
   } else {
-    h += "<div id=\"sw\"><p><small>No Wi-Fi found nearby – type the name. · ບໍ່ພົບ Wi-Fi, ພິມຊື່ເອງ</small></p>";
+    h += "<div id=\"sw\"><p><small>No Wi-Fi found nearby – <a href=\"/?scan=1\">↻ scan again · ຊອກໃໝ່</a> or type the name. · ບໍ່ພົບ Wi-Fi, ພິມຊື່ເອງ</small></p>";
   }
   h += "<label for=\"ssid\">Wi-Fi name · ຊື່ Wi-Fi</label><input id=\"ssid\" name=\"ssid\" autocomplete=\"off\" autocapitalize=\"none\" value=\"" + htmlEscape(portalSavedSsid) + "\"></div>";
   h += "<label for=\"pw\">Password · ລະຫັດຜ່ານ</label><input id=\"pw\" name=\"password\" type=\"password\" autocomplete=\"off\">";
@@ -142,7 +162,11 @@ void portalStart(const char *why) {
   WiFi.softAP(ap.c_str());
   delay(100);
   portalDns.start(53, "*", WiFi.softAPIP());
-  portalServer.on("/", HTTP_GET, []() { portalPage("", false); });
+  portalServer.on("/", HTTP_GET, []() {
+    // "Scan again", or nothing found yet (not more than every 20 s - phones load this page often)
+    if (portalServer.hasArg("scan") || (!portalNetworks.length() && millis() - portalLastScan > 20000)) portalScan();
+    portalPage("", false);
+  });
   portalServer.on("/save", HTTP_POST, []() {
     String err = portalSaveWifi(portalServer.arg("ssid"), portalServer.arg("password"), portalServer.hasArg("keep"));
     if (err.length()) {
