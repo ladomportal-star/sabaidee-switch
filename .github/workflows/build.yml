@@ -37,7 +37,10 @@ jobs:
         id: ver
         run: |
           BASE=$(grep -oP '#define FW_VERSION "\K[^"]+' firmware/src/main.cpp)
-          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then V="${GITHUB_REF_NAME}"; else V="${BASE}-${GITHUB_SHA::7}"; fi
+          # the suffix only changes when files in firmware/ change, so a website or LNPoS change
+          # doesn't make every ESP32 look out of date (and get flashed again)
+          FW=$(git rev-parse HEAD:firmware | cut -c1-7)
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then V="${GITHUB_REF_NAME}"; else V="${BASE}-${FW}"; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
       - name: Build firmware
